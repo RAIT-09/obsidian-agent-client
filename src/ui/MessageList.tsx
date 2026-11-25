@@ -7,7 +7,7 @@ import type AgentClientPlugin from "../plugin";
 import type { IChatViewHost } from "./view-host";
 import { setIcon } from "obsidian";
 import { MessageBubble } from "./MessageBubble";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 
 // How long (ms) after a tab is re-shown we refuse to shrink measured item
 // sizes. Right after re-show the items briefly re-measure small while their
@@ -93,6 +93,16 @@ export function MessageList({
 		estimateSize: () => 80,
 		overscan: 5,
 		getItemKey: (index) => messages[index]?.id ?? String(index),
+		// A hidden tab (display:none) measures 0 high, and with no height the
+		// virtualizer renders no items. Keep the last size instead, so the
+		// messages stay mounted while the tab is hidden: built again when it
+		// is shown, they would render their markdown anew and lose their
+		// local state (an expanded thought, say), which shifts the content
+		// the user was reading.
+		observeElementRect: (instance, cb) =>
+			observeElementRect(instance, (rect) => {
+				if (rect.height > 0) cb(rect);
+			}),
 		measureElement: (element) => {
 			const el = element as HTMLElement;
 			const id = el.getAttribute("data-msg-id");
