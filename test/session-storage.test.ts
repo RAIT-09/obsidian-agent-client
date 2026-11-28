@@ -854,3 +854,55 @@ describe("SessionStorage — stored permissions are settled on load", () => {
 		expect(permission?.isCancelled).toBeUndefined();
 	});
 });
+
+describe("SessionStorage — transcripts leave out raw output that content shadows", () => {
+	type ToolCall = Extract<
+		ChatMessage["content"][number],
+		{ type: "tool_call" }
+	>;
+	const toolCall = (
+		toolCallId: string,
+		fields: Partial<ToolCall>,
+	): ToolCall => ({
+		type: "tool_call",
+		toolCallId,
+		status: "completed",
+		...fields,
+	});
+	const shown = [
+		{
+			type: "content" as const,
+			content: { type: "text" as const, text: "file body" },
+		},
+	];
+
+	it("drops rawOutput beside content and keeps it where it is all there is", async () => {
+		const { storage, files } = makeStorage();
+		const message: ChatMessage = {
+			id: "m1",
+			role: "assistant",
+			content: [
+				{ type: "text", text: "Reading it." },
+				toolCall("read", { content: shown, rawOutput: "file body" }),
+				toolCall("empty", { content: [], rawOutput: { stdout: "" } }),
+				toolCall("none", { rawOutput: "only this" }),
+			],
+			timestamp: new Date("2026-03-01T00:00:00.000Z"),
+		};
+
+		await storage.saveSessionMessages("s1", "claude", [message]);
+
+		const stored = JSON.parse(files.get(filePath("s1")) as string) as {
+			messages: Array<{ content: Array<Record<string, unknown>> }>;
+		};
+		const [text, read, empty, none] = stored.messages[0].content;
+		expect(text).toEqual({ type: "text", text: "Reading it." });
+		expect(read).not.toHaveProperty("rawOutput");
+		expect(read.content).toEqual(shown);
+		expect(empty.rawOutput).toEqual({ stdout: "" });
+		expect(none.rawOutput).toBe("only this");
+
+		// The chat's own messages keep it: a later update may empty the content
+		expect(message.content[1]).toHaveProperty("rawOutput", "file body");
+	});
+});
