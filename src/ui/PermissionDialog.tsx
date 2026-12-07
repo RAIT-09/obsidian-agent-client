@@ -4,7 +4,7 @@ import type { ActivePermission } from "../types/chat";
 import { PermissionBanner } from "./PermissionBanner";
 import { ToolCallContentView } from "./ToolCallContentView";
 import { LucideIcon } from "./shared/IconButton";
-import { ImagePreviewModal } from "./ImagePreviewModal";
+import { ImagePreviewModal, zoomableImageProps } from "./ImagePreviewModal";
 
 const { useState, useEffect, useMemo } = React;
 
@@ -114,13 +114,13 @@ export function PermissionDialog({
 								className="agent-client-tool-result-image-thumbnail agent-client-image-zoomable"
 								src={`data:${image.mimeType};base64,${image.data}`}
 								alt="Tool result"
-								onClick={() =>
+								{...zoomableImageProps(() =>
 									new ImagePreviewModal(
 										plugin.app,
 										images,
 										index,
-									).open()
-								}
+									).open(),
+								)}
 							/>
 						))}
 					</div>

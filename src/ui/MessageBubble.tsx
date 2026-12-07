@@ -8,7 +8,11 @@ import { MarkdownRenderer } from "./shared/MarkdownRenderer";
 import { useHoverLinkPreview } from "../hooks/useHoverLinkPreview";
 import { TerminalBlock } from "./TerminalBlock";
 import { ToolCallBlock } from "./ToolCallBlock";
-import { ImagePreviewModal, type PreviewImage } from "./ImagePreviewModal";
+import {
+	ImagePreviewModal,
+	zoomableImageProps,
+	type PreviewImage,
+} from "./ImagePreviewModal";
 import { LucideIcon } from "./shared/IconButton";
 
 // ---------------------------------------------------------------------------
@@ -242,14 +246,14 @@ function ContentBlock({
 						src={`data:${content.mimeType};base64,${content.data}`}
 						alt="Attached image"
 						className="agent-client-message-image-thumbnail agent-client-image-zoomable"
-						onClick={() => {
+						{...zoomableImageProps(() => {
 							const images = messageImages ?? [content];
 							new ImagePreviewModal(
 								plugin.app,
 								images,
 								Math.max(images.indexOf(content), 0),
 							).open();
-						}}
+						})}
 					/>
 				</div>
 			);

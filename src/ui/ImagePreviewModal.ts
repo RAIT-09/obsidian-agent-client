@@ -7,11 +7,31 @@
  * or a click on the backdrop.
  */
 
+import type { KeyboardEvent } from "react";
 import { Modal, App, setIcon } from "obsidian";
 
 export interface PreviewImage {
 	mimeType: string;
 	data: string;
+}
+
+/**
+ * Props that make a thumbnail `<img>` behave like a button: focusable with
+ * Tab and activated with click, Enter or Space.
+ */
+export function zoomableImageProps(onOpen: () => void) {
+	return {
+		role: "button" as const,
+		tabIndex: 0,
+		"aria-label": "Open image preview",
+		onClick: onOpen,
+		onKeyDown: (evt: KeyboardEvent) => {
+			if (evt.key === "Enter" || evt.key === " ") {
+				evt.preventDefault();
+				onOpen();
+			}
+		},
+	};
 }
 
 export class ImagePreviewModal extends Modal {
@@ -34,8 +54,10 @@ export class ImagePreviewModal extends Modal {
 		const stage = contentEl.createDiv({
 			cls: "agent-client-image-preview-stage",
 		});
-		// Click on the empty area around the image closes the preview.
-		stage.addEventListener("click", (evt) => {
+		// Close only when the press starts on the empty area around the image.
+		// Listening for "click" would also close the preview when a press on
+		// a navigation button is released over the padding.
+		stage.addEventListener("mousedown", (evt) => {
 			if (evt.target === stage) this.close();
 		});
 

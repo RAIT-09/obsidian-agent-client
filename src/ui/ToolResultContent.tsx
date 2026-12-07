@@ -1,5 +1,6 @@
 import * as React from "react";
 import type { ToolResultContentBlock } from "../types/chat";
+import { zoomableImageProps } from "./ImagePreviewModal";
 
 interface ToolResultContentProps {
 	content: ToolResultContentBlock;
@@ -25,7 +26,7 @@ export function ToolResultContent({
 					className={`agent-client-tool-result-image${onImageClick ? " agent-client-image-zoomable" : ""}`}
 					src={`data:${content.mimeType};base64,${content.data}`}
 					alt="Tool result"
-					onClick={onImageClick}
+					{...(onImageClick ? zoomableImageProps(onImageClick) : {})}
 				/>
 			);
 		case "audio":
