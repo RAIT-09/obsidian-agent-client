@@ -1,12 +1,18 @@
 import * as React from "react";
 import type { ToolResultContentBlock } from "../types/chat";
+import { zoomableImageProps } from "./ImagePreviewModal";
 
 interface ToolResultContentProps {
 	content: ToolResultContentBlock;
+	/** Opens the full-size preview. Images are only clickable when set. */
+	onImageClick?: () => void;
 }
 
 /** Render ACP standard tool result content inside the existing tool block. */
-export function ToolResultContent({ content }: ToolResultContentProps) {
+export function ToolResultContent({
+	content,
+	onImageClick,
+}: ToolResultContentProps) {
 	switch (content.type) {
 		case "text":
 			return (
@@ -17,9 +23,10 @@ export function ToolResultContent({ content }: ToolResultContentProps) {
 		case "image":
 			return (
 				<img
-					className="agent-client-tool-result-image"
+					className={`agent-client-tool-result-image${onImageClick ? " agent-client-image-zoomable" : ""}`}
 					src={`data:${content.mimeType};base64,${content.data}`}
 					alt="Tool result"
+					{...(onImageClick ? zoomableImageProps(onImageClick) : {})}
 				/>
 			);
 		case "audio":
