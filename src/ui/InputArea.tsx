@@ -201,6 +201,7 @@ export interface InputAreaProps {
 	isSessionReady: boolean;
 	/** Whether a session is being restored (load/resume/fork) */
 	isRestoringSession: boolean;
+	hasPendingSessionSwitch: () => boolean;
 	/** Display name of the active agent */
 	agentLabel: string;
 	/** Available slash commands */
@@ -288,6 +289,7 @@ export function InputArea({
 	isSending,
 	isSessionReady,
 	isRestoringSession,
+	hasPendingSessionSwitch,
 	agentLabel,
 	availableCommands,
 	activePermission,
@@ -878,6 +880,8 @@ export function InputArea({
 			return;
 		}
 
+		if (hasPendingSessionSwitch()) return;
+
 		// Allow sending if there's text OR attachments
 		if (!inputValue.trim() && attachedFiles.length === 0) return;
 
@@ -896,6 +900,7 @@ export function InputArea({
 		await onSendMessage(messageToSend, filesToSend);
 	}, [
 		isSending,
+		hasPendingSessionSwitch,
 		inputValue,
 		attachedFiles,
 		onSendMessage,
