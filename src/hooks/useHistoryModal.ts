@@ -171,7 +171,7 @@ export function useHistoryModal(
 		if (!historyModalRef.current) {
 			historyModalRef.current = new SessionHistoryModal(plugin.app, {
 				sessions: sessionHistory.sessions,
-				loading: sessionHistory.loading,
+				loading: sessionHistory.isListingSessions,
 				error: sessionHistory.error,
 				loadMoreError: sessionHistory.loadMoreError,
 				hasMore: sessionHistory.hasMore,
@@ -206,7 +206,7 @@ export function useHistoryModal(
 	}, [
 		plugin.app,
 		sessionHistory.sessions,
-		sessionHistory.loading,
+		sessionHistory.isListingSessions,
 		sessionHistory.error,
 		sessionHistory.loadMoreError,
 		sessionHistory.hasMore,
@@ -236,7 +236,7 @@ export function useHistoryModal(
 		if (historyModalRef.current) {
 			historyModalRef.current.updateProps({
 				sessions: sessionHistory.sessions,
-				loading: sessionHistory.loading,
+				loading: sessionHistory.isListingSessions,
 				error: sessionHistory.error,
 				loadMoreError: sessionHistory.loadMoreError,
 				hasMore: sessionHistory.hasMore,
@@ -262,7 +262,7 @@ export function useHistoryModal(
 		}
 	}, [
 		sessionHistory.sessions,
-		sessionHistory.loading,
+		sessionHistory.isListingSessions,
 		sessionHistory.error,
 		sessionHistory.loadMoreError,
 		sessionHistory.hasMore,

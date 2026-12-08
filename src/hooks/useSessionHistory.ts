@@ -111,8 +111,14 @@ export interface UseSessionHistoryOptions {
 export interface UseSessionHistoryReturn {
 	/** List of sessions */
 	sessions: SessionInfo[];
-	/** Whether sessions are being fetched */
-	loading: boolean;
+	/** Whether the current session listing is being fetched */
+	isListingSessions: boolean;
+	/** Whether a restore or fork is in progress */
+	isSwitchingSession: boolean;
+	/** Increments when the last pending restore or fork finishes */
+	sessionSwitchCompletion: number;
+	/** Read session switching state before React commits an update */
+	hasPendingSessionSwitch: () => boolean;
 	/** Error message if fetch fails */
 	error: string | null;
 	/**
@@ -301,7 +307,20 @@ export function useSessionHistory(
 
 	// State
 	const [sessions, setSessions] = useState<SessionInfo[]>([]);
-	const [loading, setLoading] = useState(false);
+	const [isListingSessions, setIsListingSessions] = useState(false);
+	const [isSwitchingSession, setIsSwitchingSession] = useState(false);
+	const [sessionSwitchCompletion, setSessionSwitchCompletion] = useState(0);
+	const pendingSessionSwitchesRef = useRef(0);
+	const changePendingSessionSwitches = useCallback((delta: 1 | -1) => {
+		pendingSessionSwitchesRef.current += delta;
+		const isPending = pendingSessionSwitchesRef.current > 0;
+		setIsSwitchingSession(isPending);
+		if (!isPending) setSessionSwitchCompletion((count) => count + 1);
+	}, []);
+	const hasPendingSessionSwitch = useCallback(
+		() => pendingSessionSwitchesRef.current > 0,
+		[],
+	);
 	const [error, setError] = useState<string | null>(null);
 	const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 	const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
@@ -431,8 +450,8 @@ export function useSessionHistory(
 				);
 				setCursor(undefined); // No pagination for local sessions
 				setError(null);
-				// A superseded in-flight request no longer clears `loading`.
-				setLoading(false);
+				// A superseded in-flight request no longer clears `isListingSessions`.
+				setIsListingSessions(false);
 				return;
 			}
 
@@ -454,11 +473,11 @@ export function useSessionHistory(
 				setSessions(sessionsWithLocalTitles);
 				setCursor(cacheRef.current!.nextCursor);
 				setError(null);
-				setLoading(false);
+				setIsListingSessions(false);
 				return;
 			}
 
-			setLoading(true);
+			setIsListingSessions(true);
 			setError(null);
 
 			try {
@@ -499,7 +518,7 @@ export function useSessionHistory(
 				setCursor(undefined);
 			} finally {
 				if (generation === listGenerationRef.current) {
-					setLoading(false);
+					setIsListingSessions(false);
 				}
 			}
 		},
@@ -533,7 +552,7 @@ export function useSessionHistory(
 
 		loadMoreGenerationRef.current = generation;
 		usedCursorsRef.current.add(cursor);
-		setLoading(true);
+		setIsListingSessions(true);
 		setLoadMoreError(null);
 
 		try {
@@ -593,7 +612,7 @@ export function useSessionHistory(
 				loadMoreGenerationRef.current = null;
 			}
 			if (generation === listGenerationRef.current) {
-				setLoading(false);
+				setIsListingSessions(false);
 			}
 		}
 	}, [
@@ -610,7 +629,7 @@ export function useSessionHistory(
 	 */
 	const restoreSession = useCallback(
 		async (sessionId: string, cwd: string) => {
-			setLoading(true);
+			changePendingSessionSwitches(1);
 			setError(null);
 
 			try {
@@ -679,11 +698,12 @@ export function useSessionHistory(
 				setError(`Failed to restore session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
 			} finally {
-				setLoading(false);
+				changePendingSessionSwitches(-1);
 			}
 		},
 		[
 			agentClient,
+			changePendingSessionSwitches,
 			capabilities.canLoad,
 			capabilities.canResume,
 			onSessionLoad,
@@ -701,7 +721,7 @@ export function useSessionHistory(
 	 */
 	const forkSession = useCallback(
 		async (sessionId: string, cwd: string) => {
-			setLoading(true);
+			changePendingSessionSwitches(1);
 			setError(null);
 
 			try {
@@ -761,11 +781,12 @@ export function useSessionHistory(
 				setError(`Failed to fork session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
 			} finally {
-				setLoading(false);
+				changePendingSessionSwitches(-1);
 			}
 		},
 		[
 			agentClient,
+			changePendingSessionSwitches,
 			onSessionLoad,
 			settingsAccess,
 			onMessagesRestore,
@@ -912,7 +933,10 @@ export function useSessionHistory(
 	return useMemo(
 		() => ({
 			sessions,
-			loading,
+			isListingSessions,
+			isSwitchingSession,
+			sessionSwitchCompletion,
+			hasPendingSessionSwitch,
 			error,
 			loadMoreError,
 			hasMore: nextCursor !== undefined,
@@ -943,7 +967,10 @@ export function useSessionHistory(
 		}),
 		[
 			sessions,
-			loading,
+			isListingSessions,
+			isSwitchingSession,
+			sessionSwitchCompletion,
+			hasPendingSessionSwitch,
 			error,
 			loadMoreError,
 			nextCursor,

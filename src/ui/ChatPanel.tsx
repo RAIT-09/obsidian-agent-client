@@ -1107,7 +1107,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 		session.sessionId,
 		isSending,
 		agent.hasActivePermission,
-		sessionHistory.loading,
+		sessionHistory.isSwitchingSession,
 		hasMessages,
 	]);
 
@@ -1315,7 +1315,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 		if (!pendingAutoSend) return;
 		if (!isSessionReady) return;
 		if (isSending) return;
-		if (sessionHistory.loading) return;
+		if (sessionHistory.hasPendingSessionSwitch()) return;
 
 		const prompt = pendingAutoSend;
 		setPendingAutoSend(null);
@@ -1325,7 +1325,8 @@ export const ChatPanel = React.memo(function ChatPanel({
 		pendingAutoSend,
 		isSessionReady,
 		isSending,
-		sessionHistory.loading,
+		sessionHistory.sessionSwitchCompletion,
+		sessionHistory.hasPendingSessionSwitch,
 		handleSendMessage,
 	]);
 
@@ -1364,7 +1365,6 @@ export const ChatPanel = React.memo(function ChatPanel({
 	const sessionStateRef = useRef(session.state);
 	const sessionIdRef = useRef(session.sessionId);
 	const hasActivePermissionRef = useRef(agent.hasActivePermission);
-	const sessionHistoryLoadingRef = useRef(sessionHistory.loading);
 	const handleSendMessageRef = useRef(handleSendMessage);
 	inputValueRef.current = inputValue;
 	attachedFilesRef.current = attachedFiles;
@@ -1373,7 +1373,6 @@ export const ChatPanel = React.memo(function ChatPanel({
 	sessionStateRef.current = session.state;
 	sessionIdRef.current = session.sessionId;
 	hasActivePermissionRef.current = agent.hasActivePermission;
-	sessionHistoryLoadingRef.current = sessionHistory.loading;
 	handleSendMessageRef.current = handleSendMessage;
 
 	useEffect(() => {
@@ -1384,7 +1383,10 @@ export const ChatPanel = React.memo(function ChatPanel({
 				if (state === "error") return "error";
 				if (state === "disconnected") return "disconnected";
 				if (hasActivePermissionRef.current) return "permission";
-				if (isSendingRef.current || sessionHistoryLoadingRef.current)
+				if (
+					isSendingRef.current ||
+					sessionHistory.hasPendingSessionSwitch()
+				)
 					return "busy";
 				if (state === "ready") return "ready";
 				return "busy";
@@ -1411,7 +1413,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 				return (
 					hasContent &&
 					isSessionReadyRef.current &&
-					!sessionHistoryLoadingRef.current &&
+					!sessionHistory.hasPendingSessionSwitch() &&
 					!isSendingRef.current
 				);
 			},
@@ -1424,7 +1426,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 				}
 				if (
 					!isSessionReadyRef.current ||
-					sessionHistoryLoadingRef.current
+					sessionHistory.hasPendingSessionSwitch()
 				) {
 					return false;
 				}
@@ -1448,7 +1450,11 @@ export const ChatPanel = React.memo(function ChatPanel({
 				}
 			},
 		});
-	}, [onRegisterCallbacks, activeAgentLabel]);
+	}, [
+		onRegisterCallbacks,
+		activeAgentLabel,
+		sessionHistory.hasPendingSessionSwitch,
+	]);
 
 	// ============================================================
 	// Render
@@ -1531,7 +1537,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 			messages={messages}
 			isSending={isSending}
 			isSessionReady={isSessionReady}
-			isRestoringSession={sessionHistory.loading}
+			isRestoringSession={sessionHistory.isSwitchingSession}
 			agentLabel={activeAgentLabel}
 			plugin={plugin}
 			view={viewHost}
@@ -1546,7 +1552,8 @@ export const ChatPanel = React.memo(function ChatPanel({
 		<InputArea
 			isSending={isSending}
 			isSessionReady={isSessionReady}
-			isRestoringSession={sessionHistory.loading}
+			isRestoringSession={sessionHistory.isSwitchingSession}
+			hasPendingSessionSwitch={sessionHistory.hasPendingSessionSwitch}
 			agentLabel={activeAgentLabel}
 			availableCommands={session.availableCommands || []}
 			activePermission={agent.activePermission}
