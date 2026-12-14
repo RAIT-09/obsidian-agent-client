@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Platform } from "obsidian";
@@ -428,6 +428,7 @@ describe.skipIf(process.platform === "win32")(
 	"WSL launch scripts without ~/.profile",
 	() => {
 		const home = mkdtempSync(join(tmpdir(), "no-profile-"));
+		afterAll(() => rmSync(home, { recursive: true, force: true }));
 		const run = (script: string, args: string[]) =>
 			spawnSync("/bin/sh", ["-c", script, "sh", ...args], {
 				env: { HOME: home, SHELL: "/bin/sh", PATH: process.env.PATH },
