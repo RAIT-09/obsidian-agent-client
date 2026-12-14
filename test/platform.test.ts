@@ -1,4 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Platform } from "obsidian";
 import {
 	convertWindowsPathToWsl,
@@ -417,3 +421,29 @@ describe("isSameDirectory", () => {
 		expect(isSameDirectory("/mnt/c/Foo", "/mnt/c/foo")).toBe(false);
 	});
 });
+
+// Runs the generated scripts with the system /bin/sh (dash on the Ubuntu CI
+// runner) and a HOME without ~/.profile (issue #462)
+describe.skipIf(process.platform === "win32")(
+	"WSL launch scripts without ~/.profile",
+	() => {
+		const home = mkdtempSync(join(tmpdir(), "no-profile-"));
+		const run = (script: string, args: string[]) =>
+			spawnSync("/bin/sh", ["-c", script, "sh", ...args], {
+				env: { HOME: home, SHELL: "/bin/sh", PATH: process.env.PATH },
+				encoding: "utf8",
+			});
+
+		it("buildWslArgvScript still runs the command", () => {
+			const r = run(buildWslArgvScript(), ["", home, "echo", "ok"]);
+			expect(r.stdout).toBe("ok\n");
+			expect(r.status).toBe(0);
+		});
+
+		it("buildWslTerminalScript still runs the command line", () => {
+			const r = run(buildWslTerminalScript(), ["echo ok"]);
+			expect(r.stdout).toBe("ok\n");
+			expect(r.status).toBe(0);
+		});
+	},
+);

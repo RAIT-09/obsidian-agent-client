@@ -286,6 +286,14 @@ export function isSameDirectory(pathA: string, pathB: string): boolean {
 }
 
 /**
+ * Sources ~/.profile only if it is readable. `.` on a missing file is a
+ * special-builtin error, so a non-interactive POSIX sh (dash, the default
+ * /bin/sh on Debian/Ubuntu) exits with status 2 even with stderr redirected,
+ * and the launch script never reaches the agent (#462).
+ */
+const SOURCE_PROFILE = `[ -r ~/.profile ] && . ~/.profile 2>/dev/null; `;
+
+/**
  * Build a WSL shell wrapper that sources ~/.profile, detects the user's
  * $SHELL, and falls back to /bin/sh for non-POSIX shells (fish, elvish,
  * nushell, xonsh).
@@ -305,7 +313,7 @@ export function isSameDirectory(pathA: string, pathB: string): boolean {
 export function buildWslShellWrapper(innerCommand: string): string {
 	const innerEscaped = innerCommand.replace(/'/g, "'\\''");
 	return (
-		`. ~/.profile 2>/dev/null; ` +
+		SOURCE_PROFILE +
 		`case \${SHELL:-/bin/sh} in ` +
 		`*/fish|*/elvish|*/nushell|*/xonsh) exec /bin/sh -l -c '${innerEscaped}';; ` +
 		`*) exec \${SHELL:-/bin/sh} -l -c '${innerEscaped}';; ` +
@@ -346,7 +354,7 @@ export function buildWslArgvScript(): string {
 	// when ~/.bash_profile exists, yet linuxbrew/nvm/mise put their PATH there and
 	// bare command names resolve via that PATH.
 	return (
-		`. ~/.profile 2>/dev/null; ` +
+		SOURCE_PROFILE +
 		`case \${SHELL:-/bin/sh} in ` +
 		`*/fish|*/elvish|*/nushell|*/xonsh) exec /bin/sh -l -c '${coreEsc}' sh "$@";; ` +
 		`*) exec \${SHELL:-/bin/sh} -l -c '${coreEsc}' sh "$@";; ` +
@@ -378,7 +386,7 @@ export function buildWslTerminalScript(): string {
 	// when ~/.bash_profile exists, yet linuxbrew/nvm/mise put their PATH there and
 	// bare command names resolve via that PATH.
 	return (
-		`. ~/.profile 2>/dev/null; ` +
+		SOURCE_PROFILE +
 		`case \${SHELL:-/bin/sh} in ` +
 		`*/fish|*/elvish|*/nushell|*/xonsh) exec /bin/sh -l -c "$1";; ` +
 		`*) exec \${SHELL:-/bin/sh} -l -c "$1";; ` +
