@@ -3,7 +3,7 @@ import { Notice, Platform } from "obsidian";
 import { SessionHistoryModal } from "../ui/SessionHistoryModal";
 import { useSettingsSelector } from "./useSettings";
 import { getLogger } from "../utils/logger";
-import { convertWslPathToWindows } from "../utils/platform";
+import { convertAgentCwdToWindows } from "../utils/platform";
 import { extractErrorMessage } from "../utils/error-utils";
 import type AgentClientPlugin from "../plugin";
 import type { AgentClientPluginSettings } from "../plugin";
@@ -73,7 +73,7 @@ export function useHistoryModal(
 				agent.clearMessages();
 				await sessionHistory.restoreSession(sessionId, cwd);
 				onAgentCwdChange?.(
-					Platform.isWin ? convertWslPathToWindows(cwd) : cwd,
+					Platform.isWin ? convertAgentCwdToWindows(cwd) : cwd,
 				);
 				new Notice("[Agent Client] Session restored");
 			} catch (error) {
@@ -96,7 +96,7 @@ export function useHistoryModal(
 				agent.clearMessages();
 				await sessionHistory.forkSession(sessionId, cwd);
 				onAgentCwdChange?.(
-					Platform.isWin ? convertWslPathToWindows(cwd) : cwd,
+					Platform.isWin ? convertAgentCwdToWindows(cwd) : cwd,
 				);
 				new Notice("[Agent Client] Session forked");
 			} catch (error) {
