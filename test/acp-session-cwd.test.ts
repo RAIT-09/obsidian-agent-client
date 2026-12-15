@@ -4,7 +4,12 @@ import { AcpClient } from "../src/acp/acp-client";
 vi.mock("obsidian", () => ({ Platform: { isWin: true } }));
 
 it("uses native Windows paths from every history page in session requests", async () => {
-	const plugin = { settings: { windowsWslMode: false } };
+	const plugin = {
+		settings: {
+			windowsWslMode: false,
+			promptInjection: { enabled: false },
+		},
+	};
 	const client = new AcpClient(
 		plugin as ConstructorParameters<typeof AcpClient>[0],
 	);
