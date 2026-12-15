@@ -5,7 +5,6 @@ import type { ToolCallContent } from "../types/chat";
 import { DiffRenderer } from "./DiffRenderer";
 import { TerminalBlock } from "./TerminalBlock";
 import { ToolResultContent } from "./ToolResultContent";
-import { ImagePreviewModal, type PreviewImage } from "./ImagePreviewModal";
 
 interface ToolCallContentViewProps {
 	content?: ToolCallContent[];
@@ -32,13 +31,6 @@ export function ToolCallContentView({
 	omitImages = false,
 }: ToolCallContentViewProps) {
 	const items = content ?? [];
-	const images: PreviewImage[] = [];
-	for (const item of items) {
-		if (item.type === "content" && item.content.type === "image") {
-			images.push(item.content);
-		}
-	}
-	let imageIndex = 0;
 
 	return (
 		<>
@@ -46,20 +38,8 @@ export function ToolCallContentView({
 				if (item.type === "content") {
 					if (omitImages && item.content.type === "image")
 						return null;
-					const startIndex =
-						item.content.type === "image" ? imageIndex++ : 0;
 					return (
-						<ToolResultContent
-							key={index}
-							content={item.content}
-							onImageClick={() =>
-								new ImagePreviewModal(
-									plugin.app,
-									images,
-									startIndex,
-								).open()
-							}
-						/>
+						<ToolResultContent key={index} content={item.content} />
 					);
 				}
 				if (item.type === "terminal") {
