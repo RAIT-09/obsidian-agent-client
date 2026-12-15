@@ -198,15 +198,39 @@ If your plugin does not need CSS, delete this file.
 }
 
 /* ===== Loading Indicator ===== */
+/* Once the turn is over, the indicator closes, a moment later and
+   smoothly: removed at once, it made the messages above jump down, and
+   kept hidden, it left an empty space under the last reply. A turn that
+   follows at once (a queued message) leaves it open. It opens at once. */
 .agent-client-loading-indicator {
-	display: flex;
-	align-items: center;
+	display: grid;
+	grid-template-rows: 1fr;
 	padding: 16px;
 	margin: 4px 0;
 }
 
+.agent-client-loading-indicator-body {
+	display: flex;
+	align-items: center;
+	min-height: 0;
+	overflow: hidden;
+}
+
 .agent-client-loading-indicator.agent-client-hidden {
+	grid-template-rows: 0fr;
+	padding-block: 0;
+	margin-block: 0;
 	visibility: hidden;
+	transition:
+		grid-template-rows 0.25s ease 0.15s,
+		padding 0.25s ease 0.15s,
+		margin 0.25s ease 0.15s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.agent-client-loading-indicator.agent-client-hidden {
+		transition: none;
+	}
 }
 
 .agent-client-loading-status {
