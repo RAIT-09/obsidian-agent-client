@@ -64,8 +64,67 @@ function makeStorage() {
 			typeof SessionStorage
 		>[1],
 	);
-	return { storage, state, adapter, files };
+	return { storage, state, adapter, files, settingsAccess };
 }
+
+describe("SessionStorage — queue recovery (#458)", () => {
+	it("runs queued and later operations after a failed transcript write", async () => {
+		const { storage, adapter, state } = makeStorage();
+		await storage.saveSession(makeSession({ sessionId: "s1" }));
+		const messages: ChatMessage[] = [
+			{
+				id: "m1",
+				role: "user",
+				content: [{ type: "text", text: "retry" }],
+				timestamp: new Date("2026-03-01T00:00:00.000Z"),
+			},
+		];
+		const save = () =>
+			storage.saveSessionMessages("s1", "claude", messages);
+		const failure = new Error("Transcript write failed");
+		adapter.write.mockRejectedValueOnce(failure);
+
+		const failed = save();
+		const updatedAt = "2026-03-02T00:00:00.000Z";
+		const queued = storage.updateSession("s1", { updatedAt });
+		await Promise.all([
+			expect(failed).rejects.toBe(failure),
+			expect(queued).resolves.toBeUndefined(),
+		]);
+		expect(state.savedSessions[0].updatedAt).toBe(updatedAt);
+		expect(adapter.write).toHaveBeenCalledTimes(1);
+
+		await save();
+		expect(adapter.write).toHaveBeenCalledTimes(2);
+		expect(await storage.loadSessionMessages("s1")).toEqual(messages);
+		const other = makeSession({ sessionId: "s2", agentId: "codex" });
+		await storage.saveSession(other);
+		expect(storage.getSavedSessions("codex")).toEqual([other]);
+	});
+
+	it("preserves successive errors and lets a later rename and delete run", async () => {
+		const { storage, adapter, state, files, settingsAccess } =
+			makeStorage();
+		await storage.saveSession(makeSession({ sessionId: "s1" }));
+		const first = new Error("Metadata write failed");
+		const second = new Error("Transcript write failed");
+		vi.spyOn(settingsAccess, "updateSettings").mockRejectedValueOnce(first);
+		adapter.write.mockRejectedValueOnce(second);
+
+		await expect(storage.updateSession("s1", {})).rejects.toBe(first);
+		await expect(
+			storage.saveSessionMessages("s1", "claude", []),
+		).rejects.toBe(second);
+		await storage.updateSessionTitle("s1", "Recovered");
+		expect(state.savedSessions[0].title).toBe("Recovered");
+
+		await storage.saveSessionMessages("s1", "claude", []);
+		expect(files.has(filePath("s1"))).toBe(true);
+		await storage.deleteSession("s1");
+		expect(files.has(filePath("s1"))).toBe(false);
+		expect(state.savedSessions).toHaveLength(0);
+	});
+});
 
 describe("SessionStorage — getSavedSessionByEmbedId (#5/#11)", () => {
 	it("returns the most-recently-updated match", () => {
