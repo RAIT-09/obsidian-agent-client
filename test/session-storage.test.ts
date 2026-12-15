@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { Platform } from "obsidian";
 import { SessionStorage } from "../src/services/session-storage";
 import type { SavedSessionInfo } from "../src/types/session";
 import type { ChatMessage } from "../src/types/chat";
@@ -66,6 +67,45 @@ function makeStorage() {
 	);
 	return { storage, state, adapter, files, settingsAccess };
 }
+
+describe("SessionStorage — Windows session cwd (#444)", () => {
+	it("matches a legacy cwd before filtering and preserves stored metadata", () => {
+		const wasWin = Platform.isWin;
+		try {
+			Platform.isWin = true;
+			const { storage, state } = makeStorage();
+			const row = makeSession({
+				sessionId: "s1",
+				embedId: "block",
+				cwd: "/c%3A/My%20Vault",
+			});
+			state.savedSessions = [
+				makeSession({
+					sessionId: "old",
+					embedId: "block",
+					updatedAt: "2025-01-01T00:00:00.000Z",
+				}),
+				row,
+			];
+			const expected = { ...row, cwd: "C:\\My Vault" };
+			expect(storage.getSavedSessions("claude", expected.cwd)).toEqual([
+				expected,
+			]);
+			expect(storage.getSavedSessions("claude", "c:/My Vault")).toEqual([
+				expected,
+			]);
+			expect(storage.getSavedSessions("claude", "C:/my vault")).toEqual([]);
+			expect(storage.getSavedSessionByEmbedId("block")).toEqual(expected);
+			expect(state.savedSessions[1].cwd).toBe("/c%3A/My%20Vault");
+			state.windowsWslMode = true;
+			expect(storage.getSavedSessionByEmbedId("block")?.cwd).toBe(
+				row.cwd,
+			);
+		} finally {
+			Platform.isWin = wasWin;
+		}
+	});
+});
 
 describe("SessionStorage — queue recovery (#458)", () => {
 	it("runs queued and later operations after a failed transcript write", async () => {

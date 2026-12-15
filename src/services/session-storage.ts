@@ -12,7 +12,10 @@ import type { AgentClientPluginSettings } from "../plugin";
 import type AgentClientPlugin from "../plugin";
 import type { ChatMessage, MessageContent } from "../types/chat";
 import type { SavedSessionInfo } from "../types/session";
-import { convertWindowsPathToWsl } from "../utils/platform";
+import {
+	convertWindowsPathToWsl,
+	normalizeSessionCwd,
+} from "../utils/platform";
 import { getLogger } from "../utils/logger";
 import { isPermissionPending } from "./message-state";
 
@@ -113,6 +116,20 @@ function settleStoredPermissions(messages: ChatMessage[]): void {
 	}
 }
 
+function drivePathKey(cwd: string): string {
+	return /^[a-z]:[\\/]/i.test(cwd)
+		? cwd[0].toUpperCase() + cwd.slice(1).replace(/\//g, "\\")
+		: cwd;
+}
+
+function withNormalizedCwd(
+	session: SavedSessionInfo,
+	wslMode: boolean,
+): SavedSessionInfo {
+	const cwd = normalizeSessionCwd(session.cwd, wslMode);
+	return cwd === session.cwd ? session : { ...session, cwd };
+}
+
 export class SessionStorage {
 	private plugin: AgentClientPlugin;
 	private settingsAccess: SessionStorageSettingsAccess;
@@ -194,11 +211,20 @@ export class SessionStorage {
 		if (agentId) {
 			sessions = sessions.filter((s) => s.agentId === agentId);
 		}
-		if (cwd) {
-			let filterCwd = cwd;
-			if (Platform.isWin && state.windowsWslMode) {
-				filterCwd = convertWindowsPathToWsl(cwd);
-			}
+		const nativeWindows = Platform.isWin && !state.windowsWslMode;
+		if (nativeWindows) {
+			sessions = sessions.map((s) =>
+				withNormalizedCwd(s, state.windowsWslMode),
+			);
+		}
+		if (cwd && nativeWindows) {
+			const key = drivePathKey(cwd);
+			sessions = sessions.filter((s) => drivePathKey(s.cwd) === key);
+		} else if (cwd) {
+			const filterCwd =
+				Platform.isWin && state.windowsWslMode
+					? convertWindowsPathToWsl(cwd)
+					: cwd;
 			sessions = sessions.filter((s) => s.cwd === filterCwd);
 		}
 
@@ -229,12 +255,13 @@ export class SessionStorage {
 			(s) => s.embedId === embedId,
 		);
 		if (matches.length === 0) return undefined;
-		return matches.reduce((newest, s) =>
+		const latest = matches.reduce((newest, s) =>
 			new Date(s.updatedAt).getTime() >
 			new Date(newest.updatedAt).getTime()
 				? s
 				: newest,
 		);
+		return withNormalizedCwd(latest, state.windowsWslMode);
 	}
 
 	/**
