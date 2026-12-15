@@ -19,6 +19,7 @@ import { getLogger, Logger } from "../utils/logger";
 import type AgentClientPlugin from "../plugin";
 import {
 	convertWindowsPathToWsl,
+	normalizeSessionCwd,
 	getEnhancedWindowsEnv,
 	prepareShellCommand,
 	buildWslEnv,
@@ -886,7 +887,10 @@ export class AcpClient {
 			return {
 				sessions: response.sessions.map((s) => ({
 					sessionId: s.sessionId,
-					cwd: s.cwd,
+					cwd: normalizeSessionCwd(
+						s.cwd,
+						this.plugin.settings.windowsWslMode,
+					),
 					title: s.title ?? undefined,
 					updatedAt: s.updatedAt ?? undefined,
 				})),

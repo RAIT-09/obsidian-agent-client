@@ -268,6 +268,26 @@ export function convertWslPathToWindows(wslPath: string): string {
 	return wslPath;
 }
 
+/** Convert local drive URI paths reported in native Windows session history. */
+export function normalizeSessionCwd(cwd: string, wslMode: boolean): string {
+	if (!Platform.isWin || wslMode) return cwd;
+	const match = /^(?:file:\/\/)?\/([a-z])(?::|%3a)\/([^\\?#]*)$/i.exec(cwd);
+	if (!match || /%2f|%5c/i.test(match[2])) return cwd;
+
+	try {
+		const tail = decodeURIComponent(match[2]);
+		if (
+			tail.includes("\0") ||
+			tail.split("/").some((s) => s === "." || s === "..")
+		) {
+			return cwd;
+		}
+		return match[1].toUpperCase() + ":\\" + tail.replace(/\//g, "\\");
+	} catch {
+		return cwd;
+	}
+}
+
 /**
  * Compare two directory paths accounting for Windows ↔ WSL format differences.
  */
