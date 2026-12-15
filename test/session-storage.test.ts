@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { Platform } from "obsidian";
 import { SessionStorage } from "../src/services/session-storage";
 import type { SavedSessionInfo } from "../src/types/session";
 import type { ChatMessage } from "../src/types/chat";
@@ -64,8 +65,106 @@ function makeStorage() {
 			typeof SessionStorage
 		>[1],
 	);
-	return { storage, state, adapter, files };
+	return { storage, state, adapter, files, settingsAccess };
 }
+
+describe("SessionStorage — Windows session cwd (#444)", () => {
+	it("matches a legacy cwd before filtering and preserves stored metadata", () => {
+		const wasWin = Platform.isWin;
+		try {
+			Platform.isWin = true;
+			const { storage, state } = makeStorage();
+			const row = makeSession({
+				sessionId: "s1",
+				embedId: "block",
+				cwd: "/c%3A/My%20Vault",
+			});
+			state.savedSessions = [
+				makeSession({
+					sessionId: "old",
+					embedId: "block",
+					updatedAt: "2025-01-01T00:00:00.000Z",
+				}),
+				row,
+			];
+			const expected = { ...row, cwd: "C:\\My Vault" };
+			expect(storage.getSavedSessions("claude", expected.cwd)).toEqual([
+				expected,
+			]);
+			expect(storage.getSavedSessions("claude", "c:/My Vault")).toEqual([
+				expected,
+			]);
+			expect(storage.getSavedSessions("claude", "C:/my vault")).toEqual([]);
+			expect(storage.getSavedSessionByEmbedId("block")).toEqual(expected);
+			expect(state.savedSessions[1].cwd).toBe("/c%3A/My%20Vault");
+			state.windowsWslMode = true;
+			expect(storage.getSavedSessionByEmbedId("block")?.cwd).toBe(
+				row.cwd,
+			);
+		} finally {
+			Platform.isWin = wasWin;
+		}
+	});
+});
+
+describe("SessionStorage — queue recovery (#458)", () => {
+	it("runs queued and later operations after a failed transcript write", async () => {
+		const { storage, adapter, state } = makeStorage();
+		await storage.saveSession(makeSession({ sessionId: "s1" }));
+		const messages: ChatMessage[] = [
+			{
+				id: "m1",
+				role: "user",
+				content: [{ type: "text", text: "retry" }],
+				timestamp: new Date("2026-03-01T00:00:00.000Z"),
+			},
+		];
+		const save = () =>
+			storage.saveSessionMessages("s1", "claude", messages);
+		const failure = new Error("Transcript write failed");
+		adapter.write.mockRejectedValueOnce(failure);
+
+		const failed = save();
+		const updatedAt = "2026-03-02T00:00:00.000Z";
+		const queued = storage.updateSession("s1", { updatedAt });
+		await Promise.all([
+			expect(failed).rejects.toBe(failure),
+			expect(queued).resolves.toBeUndefined(),
+		]);
+		expect(state.savedSessions[0].updatedAt).toBe(updatedAt);
+		expect(adapter.write).toHaveBeenCalledTimes(1);
+
+		await save();
+		expect(adapter.write).toHaveBeenCalledTimes(2);
+		expect(await storage.loadSessionMessages("s1")).toEqual(messages);
+		const other = makeSession({ sessionId: "s2", agentId: "codex" });
+		await storage.saveSession(other);
+		expect(storage.getSavedSessions("codex")).toEqual([other]);
+	});
+
+	it("preserves successive errors and lets a later rename and delete run", async () => {
+		const { storage, adapter, state, files, settingsAccess } =
+			makeStorage();
+		await storage.saveSession(makeSession({ sessionId: "s1" }));
+		const first = new Error("Metadata write failed");
+		const second = new Error("Transcript write failed");
+		vi.spyOn(settingsAccess, "updateSettings").mockRejectedValueOnce(first);
+		adapter.write.mockRejectedValueOnce(second);
+
+		await expect(storage.updateSession("s1", {})).rejects.toBe(first);
+		await expect(
+			storage.saveSessionMessages("s1", "claude", []),
+		).rejects.toBe(second);
+		await storage.updateSessionTitle("s1", "Recovered");
+		expect(state.savedSessions[0].title).toBe("Recovered");
+
+		await storage.saveSessionMessages("s1", "claude", []);
+		expect(files.has(filePath("s1"))).toBe(true);
+		await storage.deleteSession("s1");
+		expect(files.has(filePath("s1"))).toBe(false);
+		expect(state.savedSessions).toHaveLength(0);
+	});
+});
 
 describe("SessionStorage — getSavedSessionByEmbedId (#5/#11)", () => {
 	it("returns the most-recently-updated match", () => {
@@ -422,6 +521,141 @@ describe("SessionStorage — transcript metadata snapshot (self-contained archiv
 		const messages = await storage.loadSessionMessages("legacy");
 		expect(messages).toHaveLength(1);
 		expect(messages?.[0].timestamp).toBeInstanceOf(Date);
+	});
+});
+
+describe("SessionStorage — saved prompt-injection instructions", () => {
+	const makeMessage = (text: string): ChatMessage => ({
+		id: "m1",
+		role: "user",
+		content: [{ type: "text", text }],
+		timestamp: new Date("2026-03-01T00:00:00.000Z"),
+	});
+
+	it("snapshots them into the transcript, and reads them from it once the entry is evicted", async () => {
+		const { storage, state } = makeStorage();
+		state.savedSessions = [
+			makeSession({ sessionId: "s1", promptInjection: ["wiki"] }),
+		];
+		expect(await storage.getSessionPromptInjection("s1", "claude")).toEqual(
+			["wiki"],
+		);
+
+		await storage.saveSessionMessages("s1", "claude", [makeMessage("hi")]);
+		state.savedSessions = []; // evicted from the index
+		expect(await storage.getSessionPromptInjection("s1", "claude")).toEqual(
+			["wiki"],
+		);
+		// The next save carries them over from the old snapshot
+		await storage.saveSessionMessages("s1", "claude", [
+			makeMessage("more"),
+		]);
+		expect(await storage.getSessionPromptInjection("s1")).toEqual(["wiki"]);
+	});
+
+	it("keeps them through a rename that recreates an evicted session's entry", async () => {
+		const { storage, state } = makeStorage();
+		state.savedSessions = [
+			makeSession({ sessionId: "s1", promptInjection: ["wiki"] }),
+		];
+		await storage.saveSessionMessages("s1", "claude", [makeMessage("hi")]);
+		state.savedSessions = []; // evicted from the index
+
+		await storage.updateSessionTitle("s1", "Renamed", {
+			agentId: "claude",
+			cwd: "/vault",
+		});
+		expect(await storage.getSessionPromptInjection("s1", "claude")).toEqual(
+			["wiki"],
+		);
+		await storage.saveSessionMessages("s1", "claude", [
+			makeMessage("more"),
+		]);
+		state.savedSessions = []; // evicted again
+		expect(await storage.getSessionPromptInjection("s1", "claude")).toEqual(
+			["wiki"],
+		);
+
+		// Not another agent's, for a session with the same id
+		state.savedSessions = [];
+		await storage.updateSessionTitle("s1", "Renamed", {
+			agentId: "codex",
+			cwd: "/vault",
+		});
+		expect(state.savedSessions[0]).not.toHaveProperty("promptInjection");
+	});
+
+	it("does not read the transcript on turn-end saves while the entry is in the index", async () => {
+		const { storage, state, adapter } = makeStorage();
+		// None, as with prompt injection off or an agent without system prompts
+		state.savedSessions = [makeSession({ sessionId: "s1" })];
+		await storage.saveSessionMessages("s1", "claude", [makeMessage("hi")]);
+		await storage.saveSessionMessages("s1", "claude", [
+			makeMessage("more"),
+		]);
+		expect(adapter.read).not.toHaveBeenCalled();
+	});
+
+	it("does not carry them over to another agent's session with the same id", async () => {
+		const otherAgentEntries: SavedSessionInfo[][] = [
+			// The other agent's entry, saved without instructions
+			[makeSession({ sessionId: "s1", agentId: "codex" })],
+			// The first agent's entry, still in the index
+			[makeSession({ sessionId: "s1", promptInjection: ["wiki"] })],
+			// None (evicted)
+			[],
+		];
+		for (const entries of otherAgentEntries) {
+			const { storage, state, files } = makeStorage();
+			state.savedSessions = [
+				makeSession({ sessionId: "s1", promptInjection: ["wiki"] }),
+			];
+			await storage.saveSessionMessages("s1", "claude", [
+				makeMessage("hi"),
+			]);
+
+			state.savedSessions = entries;
+			await storage.saveSessionMessages("s1", "codex", [
+				makeMessage("hi"),
+			]);
+			const data = JSON.parse(files.get(filePath("s1")) as string) as {
+				promptInjection?: string[];
+			};
+			expect(data.promptInjection).toBeUndefined();
+			state.savedSessions = [];
+			expect(
+				await storage.getSessionPromptInjection("s1", "codex"),
+			).toBeUndefined();
+		}
+	});
+
+	it("has none for another agent's session, an unknown one, or a malformed value", async () => {
+		const { storage, state, files } = makeStorage();
+		state.savedSessions = [
+			makeSession({ sessionId: "s1", promptInjection: ["wiki"] }),
+			makeSession({
+				sessionId: "bad",
+				promptInjection: "wiki" as unknown as string[],
+			}),
+		];
+		files.set(
+			filePath("other"),
+			JSON.stringify({
+				version: 1,
+				sessionId: "other",
+				agentId: "codex",
+				promptInjection: ["wiki"],
+				messages: [],
+			}),
+		);
+		expect(
+			await storage.getSessionPromptInjection("s1", "codex"),
+		).toBeUndefined();
+		expect(
+			await storage.getSessionPromptInjection("other", "claude"),
+		).toBeUndefined();
+		expect(await storage.getSessionPromptInjection("none")).toBeUndefined();
+		expect(await storage.getSessionPromptInjection("bad")).toBeUndefined();
 	});
 });
 

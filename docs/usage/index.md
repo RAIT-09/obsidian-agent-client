@@ -24,6 +24,14 @@ The chat panel opens in the right sidebar.
   <img src="/images/sending-messages.webp" alt="Sending Messages"  width="400" />
 </p>
 
+## Note Links in Messages
+
+Note links in the agent's replies (`[[Note Name]]` wikilinks, or links to note paths inside your vault) and `@[[note]]` mentions in your own messages are clickable and open the note. Hold `Cmd/Ctrl` while hovering over one to preview the note, just like in the editor.
+
+::: tip
+Hover previews come from Obsidian's **Page preview** core plugin. To preview without holding `Cmd/Ctrl`, turn off **Agent Client** under **Settings → Page preview**. Agents are asked to write wikilinks by default; see [Prompt Injection](/usage/prompt-injection).
+:::
+
 ## Sending Images and Files
 
 You can attach images and files to your messages by pasting or dragging and dropping.
@@ -42,6 +50,10 @@ Embedding images requires agent support. Non-image files are always sent as file
 :::
 
 See [Sending Images and Files](/usage/sending-images) for more details.
+
+## Viewing Images
+
+Click an image attachment in your message, or an image in a tool call or permission request, to open it at full size. Thumbnails can also be focused with `Tab` and opened with `Enter` or `Space`. If a message or tool call contains several images, use the **←** / **→** keys or the arrow buttons to step through them. Press `Esc` or click outside the image to close the preview.
 
 ## Switching Agents
 

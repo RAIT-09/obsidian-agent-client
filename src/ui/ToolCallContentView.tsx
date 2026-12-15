@@ -36,8 +36,11 @@ export function ToolCallContentView({
 		<>
 			{items.map((item, index) => {
 				if (item.type === "content") {
-					if (omitImages && item.content.type === "image") return null;
-					return <ToolResultContent key={index} content={item.content} />;
+					if (omitImages && item.content.type === "image")
+						return null;
+					return (
+						<ToolResultContent key={index} content={item.content} />
+					);
 				}
 				if (item.type === "terminal") {
 					return (
@@ -55,10 +58,12 @@ export function ToolCallContentView({
 							diff={item}
 							plugin={plugin}
 							autoCollapse={
-								plugin.settings.displaySettings.autoCollapseDiffs
+								plugin.settings.displaySettings
+									.autoCollapseDiffs
 							}
 							collapseThreshold={
-								plugin.settings.displaySettings.diffCollapseThreshold
+								plugin.settings.displaySettings
+									.diffCollapseThreshold
 							}
 						/>
 					);

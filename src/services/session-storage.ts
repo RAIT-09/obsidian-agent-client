@@ -12,7 +12,10 @@ import type { AgentClientPluginSettings } from "../plugin";
 import type AgentClientPlugin from "../plugin";
 import type { ChatMessage, MessageContent } from "../types/chat";
 import type { SavedSessionInfo } from "../types/session";
-import { convertWindowsPathToWsl } from "../utils/platform";
+import {
+	convertWindowsPathToWsl,
+	normalizeSessionCwd,
+} from "../utils/platform";
 import { getLogger } from "../utils/logger";
 import { isPermissionPending } from "./message-state";
 
@@ -38,6 +41,7 @@ interface SessionMessagesFile {
 	cwd?: string;
 	title?: string;
 	embedId?: string;
+	promptInjection?: string[];
 	createdAt?: string;
 	updatedAt?: string;
 	messages: Array<{
@@ -64,6 +68,12 @@ interface SessionStorageSettingsAccess {
 
 /** Maximum number of saved sessions to keep */
 const MAX_SAVED_SESSIONS = 50;
+
+/** The strings of a value read from data.json or a transcript, if it is an array */
+function stringArray(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	return value.filter((item): item is string => typeof item === "string");
+}
 
 /**
  * Evict the least-recently-used entries (oldest updatedAt) until the list
@@ -113,6 +123,20 @@ function settleStoredPermissions(messages: ChatMessage[]): void {
 	}
 }
 
+function drivePathKey(cwd: string): string {
+	return /^[a-z]:[\\/]/i.test(cwd)
+		? cwd[0].toUpperCase() + cwd.slice(1).replace(/\//g, "\\")
+		: cwd;
+}
+
+function withNormalizedCwd(
+	session: SavedSessionInfo,
+	wslMode: boolean,
+): SavedSessionInfo {
+	const cwd = normalizeSessionCwd(session.cwd, wslMode);
+	return cwd === session.cwd ? session : { ...session, cwd };
+}
+
 export class SessionStorage {
 	private plugin: AgentClientPlugin;
 	private settingsAccess: SessionStorageSettingsAccess;
@@ -128,6 +152,13 @@ export class SessionStorage {
 		this.settingsAccess = settingsAccess;
 	}
 
+	private runExclusive(operation: () => Promise<void>): Promise<void> {
+		const result = this.sessionLock.then(operation);
+		// Keep the queue usable while returning the original error to the caller.
+		this.sessionLock = result.catch(() => undefined);
+		return result;
+	}
+
 	// ============================================================
 	// Session Metadata Methods
 	// ============================================================
@@ -139,7 +170,7 @@ export class SessionStorage {
 	 * Maintains max 50 sessions, removing oldest when exceeded.
 	 */
 	async saveSession(info: SavedSessionInfo): Promise<void> {
-		this.sessionLock = this.sessionLock.then(async () => {
+		await this.runExclusive(async () => {
 			// Convert Windows path to WSL path if in WSL mode
 			let sessionInfo = info;
 			const state = this.settingsAccess.getSnapshot();
@@ -174,7 +205,6 @@ export class SessionStorage {
 				savedSessions: sessions,
 			});
 		});
-		await this.sessionLock;
 	}
 
 	/**
@@ -188,11 +218,20 @@ export class SessionStorage {
 		if (agentId) {
 			sessions = sessions.filter((s) => s.agentId === agentId);
 		}
-		if (cwd) {
-			let filterCwd = cwd;
-			if (Platform.isWin && state.windowsWslMode) {
-				filterCwd = convertWindowsPathToWsl(cwd);
-			}
+		const nativeWindows = Platform.isWin && !state.windowsWslMode;
+		if (nativeWindows) {
+			sessions = sessions.map((s) =>
+				withNormalizedCwd(s, state.windowsWslMode),
+			);
+		}
+		if (cwd && nativeWindows) {
+			const key = drivePathKey(cwd);
+			sessions = sessions.filter((s) => drivePathKey(s.cwd) === key);
+		} else if (cwd) {
+			const filterCwd =
+				Platform.isWin && state.windowsWslMode
+					? convertWindowsPathToWsl(cwd)
+					: cwd;
 			sessions = sessions.filter((s) => s.cwd === filterCwd);
 		}
 
@@ -223,12 +262,13 @@ export class SessionStorage {
 			(s) => s.embedId === embedId,
 		);
 		if (matches.length === 0) return undefined;
-		return matches.reduce((newest, s) =>
+		const latest = matches.reduce((newest, s) =>
 			new Date(s.updatedAt).getTime() >
 			new Date(newest.updatedAt).getTime()
 				? s
 				: newest,
 		);
+		return withNormalizedCwd(latest, state.windowsWslMode);
 	}
 
 	/**
@@ -236,7 +276,7 @@ export class SessionStorage {
 	 * Also deletes the associated message history file.
 	 */
 	async deleteSession(sessionId: string): Promise<void> {
-		this.sessionLock = this.sessionLock.then(async () => {
+		await this.runExclusive(async () => {
 			const state = this.settingsAccess.getSnapshot();
 			const sessions = (state.savedSessions || []).filter(
 				(s) => s.sessionId !== sessionId,
@@ -246,7 +286,6 @@ export class SessionStorage {
 			});
 			await this.deleteSessionMessages(sessionId);
 		});
-		await this.sessionLock;
 	}
 
 	/**
@@ -258,7 +297,7 @@ export class SessionStorage {
 		newTitle: string,
 		createIfMissing?: { agentId: string; cwd: string },
 	): Promise<void> {
-		this.sessionLock = this.sessionLock.then(async () => {
+		await this.runExclusive(async () => {
 			const state = this.settingsAccess.getSnapshot();
 			const sessions = [...(state.savedSessions || [])];
 			const idx = sessions.findIndex((s) => s.sessionId === sessionId);
@@ -275,11 +314,22 @@ export class SessionStorage {
 					title: newTitle,
 				};
 			} else if (createIfMissing) {
+				// An evicted session: keep the prompt-injection instructions
+				// of its transcript, which turn-end saves take from the entry.
+				const promptInjection = stringArray(
+					(
+						await this.readExistingMeta(
+							sessionId,
+							createIfMissing.agentId,
+						)
+					).promptInjection,
+				);
 				sessions.unshift({
 					sessionId,
 					agentId: createIfMissing.agentId,
 					cwd: createIfMissing.cwd,
 					title: newTitle,
+					...(promptInjection ? { promptInjection } : {}),
 					createdAt: new Date().toISOString(),
 					updatedAt: new Date().toISOString(),
 				});
@@ -297,7 +347,6 @@ export class SessionStorage {
 			// save would refresh it).
 			await this.syncTranscriptTitle(sessionId, newTitle);
 		});
-		await this.sessionLock;
 	}
 
 	/**
@@ -309,7 +358,7 @@ export class SessionStorage {
 		sessionId: string,
 		patch: Partial<Omit<SavedSessionInfo, "sessionId" | "createdAt">>,
 	): Promise<void> {
-		this.sessionLock = this.sessionLock.then(async () => {
+		await this.runExclusive(async () => {
 			const state = this.settingsAccess.getSnapshot();
 			const sessions = [...(state.savedSessions || [])];
 			const idx = sessions.findIndex((s) => s.sessionId === sessionId);
@@ -324,7 +373,6 @@ export class SessionStorage {
 				savedSessions: sessions,
 			});
 		});
-		await this.sessionLock;
 	}
 
 	// ============================================================
@@ -363,7 +411,7 @@ export class SessionStorage {
 		agentId: string,
 		messages: ChatMessage[],
 	): Promise<void> {
-		this.sessionLock = this.sessionLock.then(async () => {
+		await this.runExclusive(async () => {
 			await this.ensureSessionsDir();
 
 			// Self-contained archive: snapshot the index entry into the file
@@ -380,10 +428,18 @@ export class SessionStorage {
 						cwd: entry.cwd,
 						title: entry.title,
 						embedId: entry.embedId,
+						// Only this agent's: custom agents may reuse session
+						// ids. An entry recreated for an evicted session got
+						// the transcript's (updateSessionTitle), so there is
+						// no need to read the transcript on every turn.
+						promptInjection:
+							entry.agentId === agentId
+								? entry.promptInjection
+								: undefined,
 						createdAt: entry.createdAt,
 						updatedAt: entry.updatedAt,
 					}
-				: await this.readExistingMeta(sessionId);
+				: await this.readExistingMeta(sessionId, agentId);
 
 			const serialized = messages.map((msg) => ({
 				...msg,
@@ -407,7 +463,6 @@ export class SessionStorage {
 				JSON.stringify(data, null, 2),
 			);
 		});
-		await this.sessionLock;
 	}
 
 	/**
@@ -462,15 +517,23 @@ export class SessionStorage {
 	/**
 	 * Carry-over: read the metadata snapshot from an existing transcript file.
 	 * Used when the index entry was evicted while the session stayed open, so
-	 * a rewrite does not drop the previously saved handle.
+	 * a rewrite does not drop the previously saved handle, and when a rename
+	 * recreates the entry. The prompt-injection instructions only when the
+	 * transcript is of the given agent.
 	 */
 	private async readExistingMeta(
 		sessionId: string,
+		agentId: string,
 	): Promise<
 		Partial<
 			Pick<
 				SessionMessagesFile,
-				"cwd" | "title" | "embedId" | "createdAt" | "updatedAt"
+				| "cwd"
+				| "title"
+				| "embedId"
+				| "promptInjection"
+				| "createdAt"
+				| "updatedAt"
 			>
 		>
 	> {
@@ -486,11 +549,47 @@ export class SessionStorage {
 				cwd: data.cwd,
 				title: data.title,
 				embedId: data.embedId,
+				promptInjection:
+					data.agentId === agentId ? data.promptInjection : undefined,
 				createdAt: data.createdAt,
 				updatedAt: data.updatedAt,
 			};
 		} catch {
 			return {};
+		}
+	}
+
+	/**
+	 * The prompt-injection instructions saved with a session: from its index
+	 * entry, or from its transcript's snapshot once the entry is evicted.
+	 * Undefined when neither has them, or they belong to another agent (custom
+	 * agents may reuse session ids).
+	 */
+	async getSessionPromptInjection(
+		sessionId: string,
+		agentId?: string,
+	): Promise<string[] | undefined> {
+		const ofAgent = (s: { agentId?: string }) =>
+			agentId === undefined || s.agentId === agentId;
+		const entry = (
+			this.settingsAccess.getSnapshot().savedSessions || []
+		).find((s) => s.sessionId === sessionId && ofAgent(s));
+		if (entry) return stringArray(entry.promptInjection);
+		// No entry (evicted): the transcript may have them.
+
+		const filePath = this.getSessionFilePath(sessionId);
+		const adapter = this.plugin.app.vault.adapter;
+		try {
+			if (!(await adapter.exists(filePath))) return undefined;
+			const data = JSON.parse(
+				await adapter.read(filePath),
+			) as Partial<SessionMessagesFile> | null;
+			if (!data || typeof data !== "object" || !ofAgent(data)) {
+				return undefined;
+			}
+			return stringArray(data.promptInjection);
+		} catch {
+			return undefined;
 		}
 	}
 

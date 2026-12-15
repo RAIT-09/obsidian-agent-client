@@ -453,11 +453,9 @@ export class AgentClientSettingTab extends PluginSettingTab {
 							enableFloatingChat: value,
 						});
 
-						// Handle dynamic toggle of floating chat
-						if (value && !wasEnabled) {
-							// Turning ON: create floating chat instance
-							this.plugin.openNewFloatingChat();
-						} else if (!value && wasEnabled) {
+						// Turning ON only shows the button: a window opens when
+						// asked for. Turning OFF closes the windows.
+						if (!value && wasEnabled) {
 							// Turning OFF: close all floating chat instances
 							const instances =
 								this.plugin.getFloatingChatInstances();
@@ -514,9 +512,9 @@ export class AgentClientSettingTab extends PluginSettingTab {
 		new Setting(containerEl).setName("Notifications").setHeading();
 
 		new Setting(containerEl)
-			.setName("System notifications")
+			.setName("Session notifications")
 			.setDesc(
-				"Show OS notifications when the agent completes a response or requests permission. Notifications are suppressed while Obsidian is focused.",
+				"Notify when the agent completes a response or requests permission. Show OS notifications when Obsidian is unfocused, or a clickable in-app notice when another view has focus.",
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -537,7 +535,7 @@ export class AgentClientSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName("Inject Obsidian Markdown instructions")
 			.setDesc(
-				"Include formatting guidance in the first message of each session so agents produce Obsidian-compatible Markdown.",
+				"Give agents formatting guidance so they produce Obsidian-compatible Markdown: in their system prompt when they take one, otherwise in the first message of each session.",
 			)
 			.addToggle((toggle) =>
 				toggle

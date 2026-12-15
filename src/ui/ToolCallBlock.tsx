@@ -7,6 +7,7 @@ import type AgentClientPlugin from "../plugin";
 import { LucideIcon } from "./shared/IconButton";
 import { toRelativePath } from "../utils/paths";
 import { ToolCallContentView } from "./ToolCallContentView";
+import { zoomableImageProps } from "./ImagePreviewModal";
 import { useCollapsibleToggle } from "../hooks/useCollapsibleToggle";
 
 interface ToolCallBlockProps {
@@ -129,9 +130,10 @@ export const ToolCallBlock = React.memo(function ToolCallBlock({
 					{images.map((image, index) => (
 						<img
 							key={index}
-							className="agent-client-tool-result-image-thumbnail"
+							className="agent-client-tool-result-image-thumbnail agent-client-image-zoomable"
 							src={`data:${image.mimeType};base64,${image.data}`}
 							alt="Tool result"
+							{...zoomableImageProps(plugin.app, images, index)}
 						/>
 					))}
 				</div>

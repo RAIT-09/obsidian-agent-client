@@ -5,8 +5,10 @@ import type { ChatMessage, MessageContent } from "../types/chat";
 import type { AcpClient } from "../acp/acp-client";
 import type AgentClientPlugin from "../plugin";
 import { MarkdownRenderer } from "./shared/MarkdownRenderer";
+import { useHoverLinkPreview } from "../hooks/useHoverLinkPreview";
 import { TerminalBlock } from "./TerminalBlock";
 import { ToolCallBlock } from "./ToolCallBlock";
+import { zoomableImageProps, type PreviewImage } from "./ImagePreviewModal";
 import { LucideIcon } from "./shared/IconButton";
 
 // ---------------------------------------------------------------------------
@@ -32,6 +34,7 @@ function TextWithMentions({
 	plugin,
 	autoMentionContext,
 }: TextWithMentionsProps): React.ReactElement {
+	const triggerHoverLink = useHoverLinkPreview(plugin);
 	// Match @[[filename]] format only
 	const mentionRegex = /@\[\[([^\]]+)\]\]/g;
 	const parts: React.ReactNode[] = [];
@@ -52,6 +55,13 @@ function TextWithMentions({
 						"",
 					);
 				}}
+				onMouseOver={(e) =>
+					triggerHoverLink(
+						e.nativeEvent,
+						e.currentTarget,
+						autoMentionContext.notePath,
+					)
+				}
 			>
 				{displayText}
 			</span>,
@@ -85,6 +95,13 @@ function TextWithMentions({
 					onClick={() => {
 						void plugin.app.workspace.openLinkText(file.path, "");
 					}}
+					onMouseOver={(e) =>
+						triggerHoverLink(
+							e.nativeEvent,
+							e.currentTarget,
+							file.path,
+						)
+					}
 				>
 					@{noteName}
 				</span>,
@@ -158,6 +175,9 @@ interface ContentBlockProps {
 	expandedToolCalls?: ReadonlySet<string>;
 	/** Toggle a tool call body */
 	onToggleToolCall?: (toolCallId: string) => void;
+	/** All images of the message, for stepping through them in the preview */
+	messageImages?: PreviewImage[];
+	imageIndex?: number;
 }
 
 function ContentBlock({
@@ -167,6 +187,8 @@ function ContentBlock({
 	terminalClient,
 	expandedToolCalls,
 	onToggleToolCall,
+	messageImages,
+	imageIndex = 0,
 }: ContentBlockProps) {
 	switch (content.type) {
 		case "text":
@@ -221,7 +243,12 @@ function ContentBlock({
 					<img
 						src={`data:${content.mimeType};base64,${content.data}`}
 						alt="Attached image"
-						className="agent-client-message-image-thumbnail"
+						className="agent-client-message-image-thumbnail agent-client-image-zoomable"
+						{...zoomableImageProps(
+							plugin.app,
+							messageImages ?? [content],
+							imageIndex,
+						)}
 					/>
 				</div>
 			);
@@ -364,6 +391,11 @@ export const MessageBubble = React.memo(function MessageBubble({
 	}
 
 	const groups = groupContent(message.content);
+	let nextImageIndex = 0;
+	const messageImages = message.content.filter(
+		(content): content is Extract<MessageContent, { type: "image" }> =>
+			content.type === "image",
+	);
 
 	return (
 		<div
@@ -386,6 +418,12 @@ export const MessageBubble = React.memo(function MessageBubble({
 									terminalClient={terminalClient}
 									expandedToolCalls={expandedToolCalls}
 									onToggleToolCall={onToggleToolCall}
+									messageImages={messageImages}
+									imageIndex={
+										content.type === "image"
+											? nextImageIndex++
+											: undefined
+									}
 								/>
 							))}
 						</div>

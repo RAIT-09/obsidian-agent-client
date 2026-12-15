@@ -32,15 +32,18 @@ src/
 │   ├── message-sender.ts        # Prompt preparation + sending (pure functions)
 │   ├── chat-exporter.ts         # Markdown export with frontmatter
 │   ├── view-registry.ts         # Multi-view management, focus, broadcast
+│   ├── update-batcher.ts        # Per-frame batching of streaming updates (timer fallback)
 │   └── update-checker.ts        # Agent/plugin version checking
 ├── hooks/                       # React custom hooks (state + logic)
 │   ├── useAgent.ts              # Facade: composes useAgentSession + useAgentMessages
 │   ├── useAgentSession.ts       # Session lifecycle, config options, optimistic updates
 │   ├── useAgentMessages.ts      # Message state, streaming (RAF batch), permissions
 │   ├── useSuggestions.ts        # @[[note]] mentions + /command suggestions (unified)
+│   ├── useSuggestionKeymap.ts   # Dropdown keys via an Obsidian Scope (arrows, Ctrl+P/N, Enter, Tab, Esc)
 │   ├── useSessionHistory.ts     # Session list/load/resume/fork
 │   ├── useChatActions.ts        # Business callbacks (send, newChat, export, restart, etc.)
 │   ├── useHistoryModal.ts       # Session history modal lifecycle
+│   ├── useHoverLinkPreview.ts   # Emits `hover-link` so Page preview shows note popovers
 │   └── useSettings.ts           # Settings subscription (useSyncExternalStore)
 ├── ui/                          # React components
 │   ├── ChatContext.ts           # React Context (plugin, acpClient, vaultService, settingsService)
@@ -67,9 +70,10 @@ src/
 │       └── AttachmentStrip.tsx  # Attachment preview strip
 ├── utils/                       # Shared utilities (pure functions)
 │   ├── platform.ts              # Shell, WSL, Windows env, command building
-│   ├── paths.ts                 # Path resolution, file:// URI
+│   ├── paths.ts                 # Path resolution, file:// URI, internal-link href → linktext
 │   ├── error-utils.ts           # ACP error conversion
 │   ├── mention-parser.ts        # @[[note]] detection/extraction
+│   ├── prompt-injection.ts      # Obsidian Markdown instructions (system prompt / first prompt)
 │   └── logger.ts                # Debug-mode logger
 ├── plugin.ts                    # Obsidian plugin lifecycle, settings persistence
 └── main.ts                      # Entry point
@@ -129,7 +133,7 @@ FloatingChatView uses `onRegisterExpanded` callback (not CustomEvent) for expand
 
 **useAgentMessages**: Messaging + streaming + permissions
 - `sendMessage()`: Prepare (auto-mention, path conversion) → send via AcpClient
-- RAF batching: streaming updates accumulated per-frame via `requestAnimationFrame`
+- Frame batching (`UpdateBatcher`): streaming updates applied once per `requestAnimationFrame`, with a timer fallback (no frames while the window isn't drawn) and a flush when the prompt RPC settles, so the turn-end save always has the reply
 - Tool call index: `Map<string, number>` for O(1) upsert
 - `ignoreUpdatesRef`: suppresses history replay during session/load
 - `sendPromiseRef`: serializes sends and gates out `user_message_chunk` echoes while the prompt RPC is open
@@ -140,6 +144,7 @@ FloatingChatView uses `onRegisterExpanded` callback (not CustomEvent) for expand
 - Slash command filtering and selection
 - Auto-mention toggle coordination (slash commands disable auto-mention)
 - Return is `useMemo`-wrapped (mentions + commands objects)
+- Dropdown keys are not handled in the input's `onKeyDown`: `useSuggestionKeymap` (called by InputArea) pushes an Obsidian `Scope` while a dropdown is open and the input has focus, so the keys win over Obsidian hotkeys like native suggestion popups
 
 **useChatActions**: Business callbacks
 - handleSendMessage, handleNewChat, handleExportChat, handleRestartAgent, etc.
@@ -246,7 +251,7 @@ interface ISettingsAccess {
 2. **sessionRef pattern**: useAgentSession stores session in useRef for callback access without adding session to deps
 3. **Individual method deps**: useChatActions uses `agent.sendMessage` not `agent` as deps — prevents callback recreation when unrelated state changes
 4. **Workspace event refs**: ChatPanel stores event handler callbacks in refs, keeping useEffect deps minimal
-5. **RAF batching**: useAgentMessages batches streaming updates per animation frame (~60fps) instead of per-chunk
+5. **Frame batching**: useAgentMessages batches streaming updates per animation frame (~60fps) instead of per-chunk (`UpdateBatcher`; never rely on frames alone — they stop while the window isn't drawn)
 6. **React.memo**: MessageBubble, ToolCallBlock, TerminalBlock wrapped for skip-render optimization
 7. **Virtual scroll**: MessageList uses @tanstack/react-virtual for large conversations
 8. **O(1) tool call index**: Map<string, number> for tool call upsert without linear scan
@@ -328,7 +333,7 @@ interface ISettingsAccess {
 **Methods**: initialize, newSession, authenticate, prompt, cancel, setSessionConfigOption
 **Notifications**: session/update (agent_message_chunk, agent_thought_chunk, user_message_chunk, tool_call, tool_call_update, plan, available_commands_update, current_mode_update, session_info_update, usage_update, config_option_update)
 **Requests**: requestPermission
-**Session Management** (unstable): session/list, session/load, session/resume, session/fork
+**Session Management**: session/list, session/load, session/resume, session/delete; session/fork (unstable)
 
 **Agents**:
 - Claude Code: `@agentclientprotocol/claude-agent-acp` (ANTHROPIC_API_KEY)

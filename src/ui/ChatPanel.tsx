@@ -27,6 +27,7 @@ import { useHistoryModal } from "../hooks/useHistoryModal";
 import { useChatActions } from "../hooks/useChatActions";
 import { ChangeDirectoryModal } from "./ChangeDirectoryModal";
 import { addRenameSessionMenuItem } from "./EditTitleModal";
+import { notifySessionEvent } from "./session-notification";
 
 // Service imports
 import { getLogger } from "../utils/logger";
@@ -1049,14 +1050,12 @@ export const ChatPanel = React.memo(function ChatPanel({
 				`[ChatPanel] Session messages saved: ${session.sessionId}`,
 			);
 
-			// System notification on response completion
-			if (
-				settings.enableSystemNotifications &&
-				!activeDocument.hasFocus()
-			) {
-				new Notification("Agent Client", {
-					body: `${activeAgentLabel} has completed the response.`,
-				});
+			if (settings.enableSystemNotifications) {
+				notifySessionEvent(
+					plugin.viewRegistry,
+					viewId,
+					`${activeAgentLabel} has completed the response.`,
+				);
 			}
 		}
 	}, [
@@ -1067,6 +1066,8 @@ export const ChatPanel = React.memo(function ChatPanel({
 		settings.enableSystemNotifications,
 		activeAgentLabel,
 		logger,
+		plugin.viewRegistry,
+		viewId,
 	]);
 
 	// Some agents (e.g. OpenCode) emit trailing message chunks *after* end_turn,
@@ -1106,7 +1107,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 		session.sessionId,
 		isSending,
 		agent.hasActivePermission,
-		sessionHistory.loading,
+		sessionHistory.isSwitchingSession,
 		hasMessages,
 	]);
 
@@ -1128,7 +1129,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 	}, [onSessionTitleChanged, sessionTitle]);
 
 	// ============================================================
-	// Effects - System Notification on Permission Request
+	// Effects - Notification on Permission Request
 	// ============================================================
 	const prevHasActivePermissionRef = useRef<boolean>(false);
 
@@ -1140,17 +1141,20 @@ export const ChatPanel = React.memo(function ChatPanel({
 		if (
 			!wasActive &&
 			agent.hasActivePermission &&
-			settings.enableSystemNotifications &&
-			!activeDocument.hasFocus()
+			settings.enableSystemNotifications
 		) {
-			new Notification("Agent Client", {
-				body: `${activeAgentLabel} is requesting permission.`,
-			});
+			notifySessionEvent(
+				plugin.viewRegistry,
+				viewId,
+				`${activeAgentLabel} is requesting permission.`,
+			);
 		}
 	}, [
 		agent.hasActivePermission,
 		settings.enableSystemNotifications,
 		activeAgentLabel,
+		plugin.viewRegistry,
+		viewId,
 	]);
 
 	// ============================================================
@@ -1311,7 +1315,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 		if (!pendingAutoSend) return;
 		if (!isSessionReady) return;
 		if (isSending) return;
-		if (sessionHistory.loading) return;
+		if (sessionHistory.hasPendingSessionSwitch()) return;
 
 		const prompt = pendingAutoSend;
 		setPendingAutoSend(null);
@@ -1321,7 +1325,8 @@ export const ChatPanel = React.memo(function ChatPanel({
 		pendingAutoSend,
 		isSessionReady,
 		isSending,
-		sessionHistory.loading,
+		sessionHistory.sessionSwitchCompletion,
+		sessionHistory.hasPendingSessionSwitch,
 		handleSendMessage,
 	]);
 
@@ -1360,7 +1365,6 @@ export const ChatPanel = React.memo(function ChatPanel({
 	const sessionStateRef = useRef(session.state);
 	const sessionIdRef = useRef(session.sessionId);
 	const hasActivePermissionRef = useRef(agent.hasActivePermission);
-	const sessionHistoryLoadingRef = useRef(sessionHistory.loading);
 	const handleSendMessageRef = useRef(handleSendMessage);
 	inputValueRef.current = inputValue;
 	attachedFilesRef.current = attachedFiles;
@@ -1369,7 +1373,6 @@ export const ChatPanel = React.memo(function ChatPanel({
 	sessionStateRef.current = session.state;
 	sessionIdRef.current = session.sessionId;
 	hasActivePermissionRef.current = agent.hasActivePermission;
-	sessionHistoryLoadingRef.current = sessionHistory.loading;
 	handleSendMessageRef.current = handleSendMessage;
 
 	useEffect(() => {
@@ -1380,7 +1383,10 @@ export const ChatPanel = React.memo(function ChatPanel({
 				if (state === "error") return "error";
 				if (state === "disconnected") return "disconnected";
 				if (hasActivePermissionRef.current) return "permission";
-				if (isSendingRef.current || sessionHistoryLoadingRef.current)
+				if (
+					isSendingRef.current ||
+					sessionHistory.hasPendingSessionSwitch()
+				)
 					return "busy";
 				if (state === "ready") return "ready";
 				return "busy";
@@ -1407,7 +1413,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 				return (
 					hasContent &&
 					isSessionReadyRef.current &&
-					!sessionHistoryLoadingRef.current &&
+					!sessionHistory.hasPendingSessionSwitch() &&
 					!isSendingRef.current
 				);
 			},
@@ -1420,7 +1426,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 				}
 				if (
 					!isSessionReadyRef.current ||
-					sessionHistoryLoadingRef.current
+					sessionHistory.hasPendingSessionSwitch()
 				) {
 					return false;
 				}
@@ -1444,7 +1450,11 @@ export const ChatPanel = React.memo(function ChatPanel({
 				}
 			},
 		});
-	}, [onRegisterCallbacks, activeAgentLabel]);
+	}, [
+		onRegisterCallbacks,
+		activeAgentLabel,
+		sessionHistory.hasPendingSessionSwitch,
+	]);
 
 	// ============================================================
 	// Render
@@ -1527,7 +1537,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 			messages={messages}
 			isSending={isSending}
 			isSessionReady={isSessionReady}
-			isRestoringSession={sessionHistory.loading}
+			isRestoringSession={sessionHistory.isSwitchingSession}
 			agentLabel={activeAgentLabel}
 			plugin={plugin}
 			view={viewHost}
@@ -1542,7 +1552,8 @@ export const ChatPanel = React.memo(function ChatPanel({
 		<InputArea
 			isSending={isSending}
 			isSessionReady={isSessionReady}
-			isRestoringSession={sessionHistory.loading}
+			isRestoringSession={sessionHistory.isSwitchingSession}
+			hasPendingSessionSwitch={sessionHistory.hasPendingSessionSwitch}
 			agentLabel={activeAgentLabel}
 			availableCommands={session.availableCommands || []}
 			activePermission={agent.activePermission}
@@ -1562,7 +1573,13 @@ export const ChatPanel = React.memo(function ChatPanel({
 			onConfigOptionChange={(configId, value) =>
 				void handleSetConfigOption(configId, value)
 			}
-			usage={session.usage}
+			// Only the shown session's usage: the previous session's can
+			// still arrive while a restore loads.
+			usage={
+				session.usage?.sessionId === session.sessionId
+					? session.usage
+					: undefined
+			}
 			supportsImages={session.promptCapabilities?.image ?? false}
 			agentId={session.agentId}
 			// Controlled component props (for broadcast commands)
