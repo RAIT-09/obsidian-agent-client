@@ -8,11 +8,7 @@ import { MarkdownRenderer } from "./shared/MarkdownRenderer";
 import { useHoverLinkPreview } from "../hooks/useHoverLinkPreview";
 import { TerminalBlock } from "./TerminalBlock";
 import { ToolCallBlock } from "./ToolCallBlock";
-import {
-	ImagePreviewModal,
-	zoomableImageProps,
-	type PreviewImage,
-} from "./ImagePreviewModal";
+import { zoomableImageProps, type PreviewImage } from "./ImagePreviewModal";
 import { LucideIcon } from "./shared/IconButton";
 
 // ---------------------------------------------------------------------------
@@ -181,6 +177,7 @@ interface ContentBlockProps {
 	onToggleToolCall?: (toolCallId: string) => void;
 	/** All images of the message, for stepping through them in the preview */
 	messageImages?: PreviewImage[];
+	imageIndex?: number;
 }
 
 function ContentBlock({
@@ -191,6 +188,7 @@ function ContentBlock({
 	expandedToolCalls,
 	onToggleToolCall,
 	messageImages,
+	imageIndex = 0,
 }: ContentBlockProps) {
 	switch (content.type) {
 		case "text":
@@ -246,14 +244,11 @@ function ContentBlock({
 						src={`data:${content.mimeType};base64,${content.data}`}
 						alt="Attached image"
 						className="agent-client-message-image-thumbnail agent-client-image-zoomable"
-						{...zoomableImageProps(() => {
-							const images = messageImages ?? [content];
-							new ImagePreviewModal(
-								plugin.app,
-								images,
-								Math.max(images.indexOf(content), 0),
-							).open();
-						})}
+						{...zoomableImageProps(
+							plugin.app,
+							messageImages ?? [content],
+							imageIndex,
+						)}
 					/>
 				</div>
 			);
@@ -396,6 +391,7 @@ export const MessageBubble = React.memo(function MessageBubble({
 	}
 
 	const groups = groupContent(message.content);
+	let nextImageIndex = 0;
 	const messageImages = message.content.filter(
 		(content): content is Extract<MessageContent, { type: "image" }> =>
 			content.type === "image",
@@ -423,6 +419,11 @@ export const MessageBubble = React.memo(function MessageBubble({
 									expandedToolCalls={expandedToolCalls}
 									onToggleToolCall={onToggleToolCall}
 									messageImages={messageImages}
+									imageIndex={
+										content.type === "image"
+											? nextImageIndex++
+											: undefined
+									}
 								/>
 							))}
 						</div>
@@ -438,7 +439,6 @@ export const MessageBubble = React.memo(function MessageBubble({
 								terminalClient={terminalClient}
 								expandedToolCalls={expandedToolCalls}
 								onToggleToolCall={onToggleToolCall}
-								messageImages={messageImages}
 							/>
 						</div>
 					);
