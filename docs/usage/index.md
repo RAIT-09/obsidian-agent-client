@@ -51,6 +51,10 @@ Embedding images requires agent support. Non-image files are always sent as file
 
 See [Sending Images and Files](/usage/sending-images) for more details.
 
+## Viewing Images
+
+Click an image attachment in your message, or an image in a tool call or permission request, to open it at full size. Thumbnails can also be focused with `Tab` and opened with `Enter` or `Space`. If a message or tool call contains several images, use the **←** / **→** keys or the arrow buttons to step through them. Press `Esc` or click outside the image to close the preview.
+
 ## Switching Agents
 
 To switch agents for the current view:

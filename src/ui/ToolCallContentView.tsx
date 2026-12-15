@@ -5,6 +5,7 @@ import type { ToolCallContent } from "../types/chat";
 import { DiffRenderer } from "./DiffRenderer";
 import { TerminalBlock } from "./TerminalBlock";
 import { ToolResultContent } from "./ToolResultContent";
+import { ImagePreviewModal, type PreviewImage } from "./ImagePreviewModal";
 
 interface ToolCallContentViewProps {
 	content?: ToolCallContent[];
@@ -31,13 +32,35 @@ export function ToolCallContentView({
 	omitImages = false,
 }: ToolCallContentViewProps) {
 	const items = content ?? [];
+	const images: PreviewImage[] = [];
+	for (const item of items) {
+		if (item.type === "content" && item.content.type === "image") {
+			images.push(item.content);
+		}
+	}
+	let imageIndex = 0;
 
 	return (
 		<>
 			{items.map((item, index) => {
 				if (item.type === "content") {
-					if (omitImages && item.content.type === "image") return null;
-					return <ToolResultContent key={index} content={item.content} />;
+					if (omitImages && item.content.type === "image")
+						return null;
+					const startIndex =
+						item.content.type === "image" ? imageIndex++ : 0;
+					return (
+						<ToolResultContent
+							key={index}
+							content={item.content}
+							onImageClick={() =>
+								new ImagePreviewModal(
+									plugin.app,
+									images,
+									startIndex,
+								).open()
+							}
+						/>
+					);
 				}
 				if (item.type === "terminal") {
 					return (
@@ -55,10 +78,12 @@ export function ToolCallContentView({
 							diff={item}
 							plugin={plugin}
 							autoCollapse={
-								plugin.settings.displaySettings.autoCollapseDiffs
+								plugin.settings.displaySettings
+									.autoCollapseDiffs
 							}
 							collapseThreshold={
-								plugin.settings.displaySettings.diffCollapseThreshold
+								plugin.settings.displaySettings
+									.diffCollapseThreshold
 							}
 						/>
 					);
