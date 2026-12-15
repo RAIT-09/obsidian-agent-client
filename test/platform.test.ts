@@ -1,3 +1,13 @@
+import { spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it, expect, beforeEach } from "vitest";
 import { Platform } from "obsidian";
 import {
@@ -7,6 +17,7 @@ import {
 	escapeShellArgBash,
 	escapeShellArgWindows,
 	buildWslArgvScript,
+	buildWslShellWrapper,
 	buildWslTerminalScript,
 	wrapCommandForWsl,
 	prepareShellCommand,
@@ -122,6 +133,62 @@ describe("escapeShellArgWindows", () => {
 	it("doubles percent signs", () => {
 		expect(escapeShellArgWindows("%PATH%")).toBe("%%PATH%%");
 	});
+});
+
+describe("WSL profile loading (#462)", () => {
+	const scripts = [
+		["agent", buildWslArgvScript()],
+		["terminal", buildWslTerminalScript()],
+		["lookup", buildWslShellWrapper("which node")],
+	] as const;
+
+	for (const [name, script] of scripts) {
+		it(name + " checks the profile before sourcing it", () => {
+			expect(script).toContain("[ -f ~/.profile ]");
+			expect(script).toContain("[ -r ~/.profile ]");
+		});
+
+		it.skipIf(!existsSync("/bin/dash")).each([
+			["missing", "inherited"],
+			["directory", "inherited"],
+			["regular", "loaded"],
+		])("%s profile with " + name, (kind, expected) => {
+			const home = mkdtempSync(join(tmpdir(), "wsl profile "));
+			try {
+				const profile = join(home, ".profile");
+				if (kind === "directory") mkdirSync(profile);
+				if (kind === "regular") {
+					writeFileSync(profile, "export PROFILE_MARKER=loaded\n");
+				}
+				// Stand in for the login shell without reading host startup files.
+				writeFileSync(
+					join(home, "probe-shell"),
+					'#!/bin/sh\nprintf "%s" "$PROFILE_MARKER"\n',
+					{ mode: 0o700 },
+				);
+				const result = spawnSync(
+					"/bin/dash",
+					["-c", script, "sh", "unused"],
+					{
+						cwd: home,
+						env: {
+							HOME: home,
+							SHELL: "probe-shell",
+							PATH: home,
+							PROFILE_MARKER: "inherited",
+						},
+						encoding: "utf8",
+						timeout: 5000,
+					},
+				);
+				expect(result.error).toBeUndefined();
+				expect(result.status).toBe(0);
+				expect(result.stdout).toBe(expected);
+			} finally {
+				rmSync(home, { recursive: true, force: true });
+			}
+		});
+	}
 });
 
 describe("buildWslArgvScript", () => {

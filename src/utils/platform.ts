@@ -305,8 +305,14 @@ export function isSameDirectory(pathA: string, pathB: string): boolean {
 	return Platform.isWin ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+// Bash skips ~/.profile when ~/.bash_profile exists. Source it explicitly
+// when readable, since sourcing a missing file can terminate dash.
+const WSL_SOURCE_PROFILE =
+	"if [ -f ~/.profile ] && [ -r ~/.profile ]; then " +
+	". ~/.profile 2>/dev/null; fi; ";
+
 /**
- * Build a WSL shell wrapper that sources ~/.profile, detects the user's
+ * Build a WSL shell wrapper that sources ~/.profile when available, detects the user's
  * $SHELL, and falls back to /bin/sh for non-POSIX shells (fish, elvish,
  * nushell, xonsh).
  *
@@ -325,7 +331,7 @@ export function isSameDirectory(pathA: string, pathB: string): boolean {
 export function buildWslShellWrapper(innerCommand: string): string {
 	const innerEscaped = innerCommand.replace(/'/g, "'\\''");
 	return (
-		`. ~/.profile 2>/dev/null; ` +
+		WSL_SOURCE_PROFILE +
 		`case \${SHELL:-/bin/sh} in ` +
 		`*/fish|*/elvish|*/nushell|*/xonsh) exec /bin/sh -l -c '${innerEscaped}';; ` +
 		`*) exec \${SHELL:-/bin/sh} -l -c '${innerEscaped}';; ` +
@@ -362,11 +368,8 @@ export function buildWslArgvScript(): string {
 		'[ -n "$1" ] && export PATH="$1:$PATH"; shift; ' +
 		'cd "$1" || exit 1; shift; exec "$@"';
 	const coreEsc = core.replace(/'/g, "'\\''");
-	// Source ~/.profile first (like buildWslShellWrapper): bash -l skips ~/.profile
-	// when ~/.bash_profile exists, yet linuxbrew/nvm/mise put their PATH there and
-	// bare command names resolve via that PATH.
 	return (
-		`. ~/.profile 2>/dev/null; ` +
+		WSL_SOURCE_PROFILE +
 		`case \${SHELL:-/bin/sh} in ` +
 		`*/fish|*/elvish|*/nushell|*/xonsh) exec /bin/sh -l -c '${coreEsc}' sh "$@";; ` +
 		`*) exec \${SHELL:-/bin/sh} -l -c '${coreEsc}' sh "$@";; ` +
@@ -394,11 +397,8 @@ export function buildWslArgvScript(): string {
  * directly; do not use intermediate variables.
  */
 export function buildWslTerminalScript(): string {
-	// Source ~/.profile first (like buildWslShellWrapper): bash -l skips ~/.profile
-	// when ~/.bash_profile exists, yet linuxbrew/nvm/mise put their PATH there and
-	// bare command names resolve via that PATH.
 	return (
-		`. ~/.profile 2>/dev/null; ` +
+		WSL_SOURCE_PROFILE +
 		`case \${SHELL:-/bin/sh} in ` +
 		`*/fish|*/elvish|*/nushell|*/xonsh) exec /bin/sh -l -c "$1";; ` +
 		`*) exec \${SHELL:-/bin/sh} -l -c "$1";; ` +
