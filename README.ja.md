@@ -103,6 +103,11 @@ API キーは Obsidian の Keychain に保存され、平文では保存され�
 
 ## 開発
 
+> [!IMPORTANT]
+> 現在、安定性・パフォーマンス・保守性の向上を目指して、Agent Client の内部をリファクタリングしています。バグ修正やドキュメントの改善は引き続き大歓迎です！
+>
+> **最新の `dev` から作業ブランチを作成し、PR も `dev` 宛てにお願いします。** コンフリクトや手戻りを避けるため、新機能や大規模な変更に着手する前に Issue でご相談ください。詳しくは [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。
+
 ```bash
 npm install
 npm run dev

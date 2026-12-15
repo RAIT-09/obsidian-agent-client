@@ -16,6 +16,8 @@
 
 ## Checklist
 
+- [ ] I started my branch from the latest `dev`
+- [ ] This PR targets `dev`
 - [ ] `npm run lint` passes ("Use sentence case for UI text" errors are acceptable for brand names)
 - [ ] `npm run build` passes
 - [ ] Tested in Obsidian

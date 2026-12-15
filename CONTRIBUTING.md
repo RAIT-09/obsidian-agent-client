@@ -4,12 +4,17 @@ Thank you for your interest in contributing to the Agent Client plugin!
 
 ## Before You Start
 
+> [!IMPORTANT]
+> We're refactoring Agent Client to improve stability, performance, and maintainability. Files may move and internal APIs may change. Small, focused PRs help reduce merge conflicts. Bug fixes and documentation improvements are especially welcome!
+
+Please **create your branch from the latest `dev` and open your PR against `dev`**. We use `master` for stable releases.
+
 ### Please Open an Issue First
 
-**For significant changes, please open an issue before writing code:**
+For the following changes, please open an issue or join an existing discussion and agree on the approach with a maintainer before writing code.
 
 - New features
-- Architecture changes
+- Architecture changes and other large changes
 - Adding or modifying external dependencies
 - Implementing draft/experimental ACP specifications
 
@@ -18,7 +23,7 @@ This helps ensure alignment with the project direction and saves time for both c
 **You can submit a PR directly for:**
 
 - Obvious bug fixes (typos, crashes, etc.)
-- Fixes for existing issues
+- Small fixes for existing issues
 - Documentation improvements
 
 ### Project Scope
@@ -51,7 +56,7 @@ cd /path/to/your/vault/.obsidian/plugins
 
 # Clone the repository as "agent-client"
 # The directory name must match the id in manifest.json
-git clone https://github.com/RAIT-09/obsidian-agent-client.git agent-client
+git clone --branch dev https://github.com/RAIT-09/obsidian-agent-client.git agent-client
 cd agent-client
 
 # Install dependencies
@@ -154,18 +159,18 @@ We recommend [Conventional Commits](https://www.conventionalcommits.org/) style:
 
 ### Workflow
 
-1. Create a branch from `master`
-   - `master` is the stable branch, `dev` is for development
-   - Feature PRs typically target `dev`, hotfixes target `master`
-2. Make your changes and commit
-3. Create a pull request
-4. Ensure CI passes (lint, build)
-5. Wait for review
+1. Create a working branch from the latest `dev`. If you use a fork, fetch `dev` from the upstream repository and branch from `upstream/dev`.
+2. Make your changes and commit.
+3. Open a pull request with `dev` as the base branch.
+4. Ensure CI passes (lint, build).
+5. Wait for review.
 
 ### PR Checklist
 
 Before submitting, please verify:
 
+- [ ] I started my branch from the latest `dev`
+- [ ] This PR targets `dev`
 - [ ] `npm run lint` passes
 - [ ] `npm run build` passes
 - [ ] Tested in Obsidian
