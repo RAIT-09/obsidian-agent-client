@@ -137,6 +137,42 @@ function withNormalizedCwd(
 	return cwd === session.cwd ? session : { ...session, cwd };
 }
 
+type ToolCallMessageContent = Extract<MessageContent, { type: "tool_call" }>;
+
+/** A tool call whose `rawOutput` nothing shows, because it has content */
+function hasShadowedRawOutput(
+	content: MessageContent,
+): content is ToolCallMessageContent {
+	return (
+		content.type === "tool_call" &&
+		content.rawOutput !== undefined &&
+		(content.content?.length ?? 0) > 0
+	);
+}
+
+/**
+ * The messages as a transcript keeps them: without the `rawOutput` of tool
+ * calls that have content. The chat and the Markdown export show
+ * `rawOutput` only for a call without content, so beside content it is a
+ * second copy of the result that nothing reads (Claude Code sends both),
+ * and often most of the file. The messages in memory keep it, since a later
+ * update may still empty a call's content.
+ */
+function withoutShadowedRawOutput(messages: ChatMessage[]): ChatMessage[] {
+	return messages.map((message) => {
+		if (!message.content.some(hasShadowedRawOutput)) return message;
+		return {
+			...message,
+			content: message.content.map((content) => {
+				if (!hasShadowedRawOutput(content)) return content;
+				const stored = { ...content };
+				delete stored.rawOutput;
+				return stored;
+			}),
+		};
+	});
+}
+
 export class SessionStorage {
 	private plugin: AgentClientPlugin;
 	private settingsAccess: SessionStorageSettingsAccess;
@@ -441,10 +477,12 @@ export class SessionStorage {
 					}
 				: await this.readExistingMeta(sessionId, agentId);
 
-			const serialized = messages.map((msg) => ({
-				...msg,
-				timestamp: msg.timestamp.toISOString(),
-			}));
+			const serialized = withoutShadowedRawOutput(messages).map(
+				(msg) => ({
+					...msg,
+					timestamp: msg.timestamp.toISOString(),
+				}),
+			);
 
 			const data = {
 				version: 1,
