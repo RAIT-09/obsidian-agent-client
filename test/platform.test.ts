@@ -3,6 +3,7 @@ import { Platform } from "obsidian";
 import {
 	convertWindowsPathToWsl,
 	convertWslPathToWindows,
+	convertAgentCwdToWindows,
 	escapeShellArgBash,
 	escapeShellArgWindows,
 	buildWslArgvScript,
@@ -53,6 +54,49 @@ describe("convertWslPathToWindows", () => {
 	it("round-trips with convertWindowsPathToWsl", () => {
 		const win = "C:\\Users\\me\\vault";
 		expect(convertWslPathToWindows(convertWindowsPathToWsl(win))).toBe(win);
+	});
+});
+
+describe("convertAgentCwdToWindows", () => {
+	// Antigravity CLI's session/list on Windows (issue #444)
+	it("converts a URI-path drive path", () => {
+		expect(convertAgentCwdToWindows("/C:/Users/me/Documents/MyVault")).toBe(
+			"C:\\Users\\me\\Documents\\MyVault",
+		);
+	});
+	it("decodes a percent-encoded drive colon and path", () => {
+		expect(
+			convertAgentCwdToWindows("/c%3A/Users/me/Documents/My%20Project"),
+		).toBe("C:\\Users\\me\\Documents\\My Project");
+		expect(convertAgentCwdToWindows("/d%3a/work")).toBe("D:\\work");
+	});
+	it("converts a file:// URI", () => {
+		expect(convertAgentCwdToWindows("file:///C:/Users/me/vault")).toBe(
+			"C:\\Users\\me\\vault",
+		);
+	});
+	it("converts a bare drive root", () => {
+		expect(convertAgentCwdToWindows("/C:/")).toBe("C:\\");
+		expect(convertAgentCwdToWindows("/C:")).toBe("C:\\");
+	});
+	it("keeps the path when an escape sequence is malformed", () => {
+		expect(convertAgentCwdToWindows("/C:/Users/me/100%")).toBe(
+			"C:\\Users\\me\\100%",
+		);
+	});
+	it("still converts WSL /mnt paths", () => {
+		expect(convertAgentCwdToWindows("/mnt/c/Users/me")).toBe(
+			"C:\\Users\\me",
+		);
+	});
+	it("leaves native Windows paths unchanged", () => {
+		expect(convertAgentCwdToWindows("C:\\Users\\me\\50%25 off")).toBe(
+			"C:\\Users\\me\\50%25 off",
+		);
+	});
+	it("leaves non-drive POSIX paths unchanged", () => {
+		expect(convertAgentCwdToWindows("/home/me")).toBe("/home/me");
+		expect(convertAgentCwdToWindows("/Cx/dir")).toBe("/Cx/dir");
 	});
 });
 

@@ -269,6 +269,36 @@ export function convertWslPathToWindows(wslPath: string): string {
 }
 
 /**
+ * Convert a working directory reported by an agent to a native Windows path.
+ *
+ * Some agents report cwds in file-URI path form in `session/list`, e.g.
+ * `/C:/Users/name/vault`, `/c%3A/Users/name/vault` or
+ * `file:///C:/Users/name/vault`. Used as-is, such a path breaks `spawn()`
+ * (ENOENT) and `session/new` for every later session in the panel.
+ * Only URI-path forms are percent-decoded, so a native path containing a
+ * literal `%` is left alone. Anything else goes through
+ * convertWslPathToWindows (`/mnt/c/...` → `C:\...`).
+ *
+ * Example: /c%3A/Users/name/My%20Vault → C:\Users\name\My Vault
+ */
+export function convertAgentCwdToWindows(cwd: string): string {
+	const match = cwd.match(/^(?:file:\/\/)?\/([a-zA-Z])(?::|%3[aA])(\/.*)?$/);
+
+	if (match) {
+		const driveLetter = match[1].toUpperCase();
+		let pathPart = match[2] ?? "";
+		try {
+			pathPart = decodeURIComponent(pathPart);
+		} catch {
+			// Malformed escape sequence: keep the path as reported
+		}
+		return `${driveLetter}:\\${pathPart.replace(/^\/+/, "").replace(/\//g, "\\")}`;
+	}
+
+	return convertWslPathToWindows(cwd);
+}
+
+/**
  * Compare two directory paths accounting for Windows ↔ WSL format differences.
  */
 export function isSameDirectory(pathA: string, pathB: string): boolean {
