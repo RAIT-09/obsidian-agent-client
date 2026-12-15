@@ -3,6 +3,7 @@ import { Platform } from "obsidian";
 import {
 	convertWindowsPathToWsl,
 	convertWslPathToWindows,
+	normalizeSessionCwd,
 	escapeShellArgBash,
 	escapeShellArgWindows,
 	buildWslArgvScript,
@@ -23,6 +24,49 @@ function resetPlatform(): void {
 }
 
 beforeEach(resetPlatform);
+
+describe("normalizeSessionCwd", () => {
+	it.each([
+		["/C:/Work/Vault", "C:\\Work\\Vault"],
+		["/c%3A/Work/Vault", "C:\\Work\\Vault"],
+		["file:///D:/My%20Vault", "D:\\My Vault"],
+		["/d%3a/", "D:\\"],
+		["/C:/%E3%81%82", "C:\\\u3042"],
+		["/C:/100%2520", "C:\\100%20"],
+	])("normalizes %s only once", (raw, expected) => {
+		Platform.isWin = true;
+		const actual = normalizeSessionCwd(raw, false);
+		expect(actual).toBe(expected);
+		expect(normalizeSessionCwd(actual, false)).toBe(expected);
+	});
+
+	it.each([
+		"C:\\Work\\100%20",
+		"C:/Work/Vault",
+		"\\\\host\\share",
+		"/mnt/c/Vault",
+		"/home/me",
+		"relative",
+		"file://host/C:/Work",
+		"/C:/bad%ZZ",
+		"/C:/%00",
+		"/C:/a%2Fb",
+		"/C:/a%5Cb",
+		"/C:/%2E%2E/dir",
+		"file:///C:/Work#part",
+		"/C:/Work?key",
+	])("preserves %s", (raw) => {
+		Platform.isWin = true;
+		expect(normalizeSessionCwd(raw, false)).toBe(raw);
+	});
+
+	it("leaves other platforms and WSL sessions alone", () => {
+		const raw = "/C:/Work/Vault";
+		expect(normalizeSessionCwd(raw, false)).toBe(raw);
+		Platform.isWin = true;
+		expect(normalizeSessionCwd(raw, true)).toBe(raw);
+	});
+});
 
 describe("convertWindowsPathToWsl", () => {
 	it("converts a Windows drive path", () => {
