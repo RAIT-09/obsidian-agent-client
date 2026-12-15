@@ -103,6 +103,11 @@ To try pre-release versions before they are published to Community Plugins:
 
 ## Development
 
+> [!IMPORTANT]
+> We're refactoring Agent Client to improve stability, performance, and maintainability. Bug fixes and documentation improvements are always welcome!
+>
+> Please **branch from the latest `dev` and target `dev` with your PR**. To avoid merge conflicts and rework, please discuss new features or large changes with us in an issue before you start. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+
 ```bash
 npm install
 npm run dev
