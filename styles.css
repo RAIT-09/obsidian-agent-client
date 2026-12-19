@@ -456,9 +456,14 @@ If your plugin does not need CSS, delete this file.
 	margin: 4px 0;
 }
 
+/* Read before it runs (the permission dialog) and as the record: keep the
+   command's line breaks and indentation, and break long words such as URLs
+   rather than letting them run past the edge. */
 .agent-client-message-tool-call-command code {
 	font-family: var(--font-monospace);
 	font-size: 0.9em;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 /* ===== Permission Request (vertical option list) ===== */
@@ -603,6 +608,18 @@ If your plugin does not need CSS, delete this file.
 	flex: 1 1 auto;
 	min-height: 0;
 	/* overflow: auto comes from the base rule */
+}
+
+/* A long command scrolls within its own frame too, so the dialog stays
+   short; a line cut at the frame's edge shows that there is more. */
+.agent-client-permission-dialog-review
+	> .agent-client-message-tool-call-command {
+	max-height: 10lh;
+	overflow-y: auto;
+	padding: 4px 8px;
+	background-color: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 4px;
 }
 
 /* Rigid row in the dialog's flex column; only the review gives.
