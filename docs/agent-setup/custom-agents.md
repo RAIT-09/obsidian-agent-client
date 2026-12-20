@@ -33,6 +33,22 @@ OpenCode and Kiro are now built-in presets — see [OpenCode Setup](./opencode) 
 | **Arguments** | `--experimental-acp` |
 | **Environment variables** | (optional) |
 
+### Kit
+
+[Install Kit](https://github.com/speakeasy-api/kit#install) and configure a model provider in the terminal. Enter `kit` and `acp` in separate fields:
+
+| Field | Value |
+|-------|-------|
+| **Agent ID** | `kit` |
+| **Display name** | `Kit` |
+| **Path** | `kit` |
+| **Arguments** | `acp` |
+| **Environment variables** | Leave blank if you signed in with Kit. |
+
+If you installed Kit inside WSL, enable [WSL mode](/agent-setup/#wsl-mode-windows) in Agent Client and run `command -v kit` inside WSL.
+
+If Obsidian cannot find `kit`, paste the full executable path into **Path**. On macOS or Linux, find it with `command -v kit`. For a native Windows build, use `where.exe kit` in Command Prompt or PowerShell.
+
 ## Authentication
 
 Authentication depends on the specific agent. Common patterns:
