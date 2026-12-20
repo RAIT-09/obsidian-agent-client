@@ -45,7 +45,7 @@ OpenCode and Kiro are now built-in presets — see [OpenCode Setup](./opencode) 
 | **Arguments** | `acp` |
 | **Environment variables** | Leave blank if you signed in with Kit. |
 
-If Obsidian cannot find `kit`, run `command -v kit` in your terminal and paste the full path into **Path**.
+If Obsidian cannot find `kit`, run `command -v kit` on macOS or Linux. If you have a native Windows build, run `where.exe kit` in Command Prompt or PowerShell. Paste the full executable path into **Path**.
 
 ## Authentication
 
