@@ -82,6 +82,9 @@ function makeSettings(
 					args: ["acp"],
 				},
 			),
+			"rovo-cli": preset("rovo-cli", "Rovo CLI", "rovo", {
+				args: ["acp"],
+			}),
 		},
 		customAgents: [],
 		defaultAgentId: "",
@@ -106,6 +109,7 @@ describe("getAvailableAgentsFromSettings", () => {
 			{ id: "grok-build", displayName: "Grok Build" },
 			{ id: "bob-acp", displayName: "IBM Bob" },
 			{ id: "antigravity-cli", displayName: "Antigravity CLI" },
+			{ id: "rovo-cli", displayName: "Rovo CLI" },
 			{ id: "my-custom", displayName: "My Custom" },
 		]);
 	});
@@ -142,6 +146,7 @@ describe("getAvailableAgentsFromSettings", () => {
 			"grok-build",
 			"bob-acp",
 			"antigravity-cli",
+			"rovo-cli",
 			"my-custom",
 		]);
 	});
@@ -167,6 +172,7 @@ describe("getAllAgentsFromSettings", () => {
 			{ id: "grok-build", displayName: "Grok Build" },
 			{ id: "bob-acp", displayName: "IBM Bob" },
 			{ id: "antigravity-cli", displayName: "Antigravity CLI" },
+			{ id: "rovo-cli", displayName: "Rovo CLI" },
 			{ id: "off-custom", displayName: "Off Custom" },
 		]);
 	});

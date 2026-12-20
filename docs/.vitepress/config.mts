@@ -67,6 +67,7 @@ export default defineConfig({
           { text: "Grok Build", link: "/agent-setup/grok-build" },
           { text: "IBM Bob", link: "/agent-setup/bob" },
           { text: "Antigravity CLI", link: "/agent-setup/antigravity-cli" },
+          { text: "Rovo CLI", link: "/agent-setup/rovo-cli" },
           { text: "Custom Agents", link: "/agent-setup/custom-agents" },
         ],
       },
