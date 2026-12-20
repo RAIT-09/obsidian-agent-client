@@ -45,7 +45,9 @@ OpenCode and Kiro are now built-in presets — see [OpenCode Setup](./opencode) 
 | **Arguments** | `acp` |
 | **Environment variables** | Leave blank if you signed in with Kit. |
 
-If Obsidian cannot find `kit`, run `command -v kit` on macOS or Linux. If you have a native Windows build, run `where.exe kit` in Command Prompt or PowerShell. Paste the full executable path into **Path**.
+If you installed Kit inside WSL, enable [WSL mode](/agent-setup/#wsl-mode-windows) in Agent Client and run `command -v kit` inside WSL.
+
+If Obsidian cannot find `kit`, paste the full executable path into **Path**. On macOS or Linux, find it with `command -v kit`. For a native Windows build, use `where.exe kit` in Command Prompt or PowerShell.
 
 ## Authentication
 
