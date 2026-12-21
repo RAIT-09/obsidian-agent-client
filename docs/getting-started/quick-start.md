@@ -19,6 +19,7 @@ Agent Client supports multiple AI agents. Choose one to start:
 | **[Grok Build](/agent-setup/grok-build)** | xAI | with built-in ACP support (`grok agent stdio`) |
 | **[IBM Bob](/agent-setup/bob)** | IBM | with built-in ACP support (`bob acp`) |
 | **[Antigravity CLI](/agent-setup/antigravity-cli)** | Google | with built-in ACP support (`agy acp`) |
+| **[Rovo CLI](/agent-setup/rovo-cli)** | Atlassian | with built-in ACP support (`rovo acp`) |
 | **[Custom](/agent-setup/custom-agents)** | Various | [Any ACP-compatible agent](https://agentclientprotocol.com/overview/agents) (e.g., Qwen Code) |
 
 ## Step 2: Install and Configure the Agent
@@ -36,6 +37,7 @@ Follow the setup guide for your chosen agent:
 - [Grok Build Setup](/agent-setup/grok-build)
 - [IBM Bob Setup](/agent-setup/bob)
 - [Antigravity CLI Setup](/agent-setup/antigravity-cli)
+- [Rovo CLI Setup](/agent-setup/rovo-cli)
 - [Custom Agents](/agent-setup/custom-agents)
 
 Each guide covers installation, path configuration, and authentication.

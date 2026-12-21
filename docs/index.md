@@ -59,6 +59,7 @@ Agent Client is an Obsidian plugin that brings AI coding agents directly into yo
 | **[Grok Build](https://docs.x.ai/build/overview)** | xAI | with built-in ACP support (`grok agent stdio`) |
 | **[IBM Bob](https://ibm.com/bob)** | IBM | with built-in ACP support (`bob acp`) |
 | **[Antigravity CLI](https://antigravity.google/)** | Google | with built-in ACP support (`agy acp`) |
+| **[Rovo CLI](https://community.atlassian.com/forums/discussion/3315222/introducing-rovo-cli-beta)** | Atlassian | with built-in ACP support (`rovo acp`) |
 | **Custom** | Various | [Any ACP-compatible agent](https://agentclientprotocol.com/overview/agents) (e.g., Qwen Code) |
 
 ### Key Features

@@ -77,6 +77,9 @@ The agent requires authentication before processing requests.
 **For Antigravity CLI:**
 - Run `agy` in Terminal to sign in, or use `agy acp --login`. For ACP API-key authentication, link a Gemini API key in **Settings → Agent Client → Preset agents → Antigravity CLI → API key**. See [Antigravity CLI Setup](/agent-setup/antigravity-cli#authentication).
 
+**For Rovo CLI:**
+- Run `rovo auth login` in Terminal first and complete the browser sign-in (there is no API key field in the plugin). Check it with `rovo auth status`. See [Rovo CLI Setup](/agent-setup/rovo-cli#authentication).
+
 ### "No Authentication Methods" error
 
 The agent didn't provide authentication options.

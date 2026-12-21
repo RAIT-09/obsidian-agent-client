@@ -1,7 +1,7 @@
 # Agent Client Plugin - LLM Developer Guide
 
 ## Overview
-Obsidian plugin for AI agent interaction (Claude Code, Codex, Gemini CLI, Mistral Vibe, OpenCode, Kiro, Hermes Agent, Pi, Grok Build, IBM Bob, Antigravity CLI, custom agents) via ACP.
+Obsidian plugin for AI agent interaction (Claude Code, Codex, Gemini CLI, Mistral Vibe, OpenCode, Kiro, Hermes Agent, Pi, Grok Build, IBM Bob, Antigravity CLI, Rovo CLI, custom agents) via ACP.
 
 **Tech**: React 19, TypeScript, Obsidian API, Agent Client Protocol (ACP)
 
@@ -347,6 +347,7 @@ interface ISettingsAccess {
 - Grok Build: `grok` install script (XAI_API_KEY, optional)
 - IBM Bob: `bob` install script (BOBSHELL_API_KEY, optional)
 - Antigravity CLI: `agy` install script, `agy acp` (GEMINI_API_KEY, optional)
+- Rovo CLI: `rovo` install script, `rovo acp` (CLI-managed auth, no API key env)
 - Custom: Any ACP-compatible agent
 
 ---

@@ -48,6 +48,19 @@ describe("normalizePresetAgents", () => {
 		});
 	});
 
+	it("adds Rovo CLI defaults that start rovo in ACP mode", () => {
+		const result = normalizePresetAgents({}, PRESET_AGENTS, noMigration);
+		expect(result["rovo-cli"]).toEqual({
+			id: "rovo-cli",
+			displayName: "Rovo CLI",
+			command: "rovo",
+			args: ["acp"],
+			apiKeySecretId: "",
+			env: [],
+			enabled: true,
+		});
+	});
+
 	it("migrates the legacy per-agent sub-objects with values preserved", () => {
 		const raw = {
 			claude: {
@@ -289,6 +302,30 @@ describe("absorbCustomAgents", () => {
 			PRESET_IDS,
 		);
 		expect(customs).toEqual([{ ...configured, id: "antigravity-cli-2" }]);
+	});
+
+	it("keeps a Rovo CLI custom agent and suffix-renames its preset-id collision", () => {
+		const configured = {
+			id: "rovo-cli",
+			displayName: "My Rovo",
+			command: "/opt/rovo",
+			args: ["acp", "--site-url", "https://example.atlassian.net"],
+			env: [{ key: "EXAMPLE", value: "value" }],
+			enabled: true,
+		};
+		const result = absorbCustomAgents(
+			{ customAgents: [configured] },
+			PRESET_AGENTS,
+		);
+		expect(result.absorbed).toEqual([]);
+		expect(result.presetAgents["rovo-cli"]).toBeUndefined();
+		const customs = ensureUniqueCustomAgentIds(
+			result.customAgents.map((entry) =>
+				normalizeCustomAgent(entry as Record<string, unknown>),
+			),
+			PRESET_IDS,
+		);
+		expect(customs).toEqual([{ ...configured, id: "rovo-cli-2" }]);
 	});
 
 	const docsAdvisedCustom = {

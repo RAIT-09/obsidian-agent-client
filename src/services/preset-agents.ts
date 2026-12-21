@@ -341,6 +341,25 @@ export const PRESET_AGENTS: readonly PresetAgentDefinition[] = [
 		},
 		docsPage: "antigravity-cli",
 	},
+	{
+		presetId: "rovo-cli",
+		defaultDisplayName: "Rovo CLI",
+		defaultCommand: "rovo",
+		defaultArgs: ["acp"],
+		installHint: {
+			default:
+				"bash <(curl -fsSL https://teamwork-graph.atlassian.com/cli/rovo-install)",
+			nativeWindows:
+				"irm https://acli.atlassian.com/plugins/rovodev/install.ps1 | iex",
+		},
+		settingsCopy: {
+			pathDesc:
+				'Command name or path to rovo. Use just "rovo" to let the login shell resolve it, or enter an absolute path.',
+			argsDescSuffix:
+				' (The "acp" argument is required to start Rovo CLI in ACP mode.)',
+		},
+		docsPage: "rovo-cli",
+	},
 ];
 
 /**
