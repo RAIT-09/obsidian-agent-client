@@ -332,9 +332,12 @@ export const ChatPanel = React.memo(function ChatPanel({
 		cwd: vaultPath,
 		agentCwd,
 		onSessionLoad: handleSessionLoad,
+		onSessionRollback: agent.rollbackSessionFromLoad,
+		getSessionGeneration: agent.getSessionGeneration,
 		onMessagesRestore: agent.setMessagesFromLocal,
 		onIgnoreUpdates: agent.setIgnoreUpdates,
 		onClearMessages: agent.clearMessages,
+		onAuthRequired: agent.requireAuth,
 	});
 
 	// ============================================================
@@ -1538,6 +1541,11 @@ export const ChatPanel = React.memo(function ChatPanel({
 			isSending={isSending}
 			isSessionReady={isSessionReady}
 			isRestoringSession={sessionHistory.isSwitchingSession}
+			sessionState={session.state}
+			isAuthRequired={agent.isAuthRequired}
+			hasErrorBanner={errorInfo !== null}
+			authMethods={session.authMethods}
+			onAuthenticate={agent.authenticate}
 			agentLabel={activeAgentLabel}
 			plugin={plugin}
 			view={viewHost}
@@ -1590,6 +1598,9 @@ export const ChatPanel = React.memo(function ChatPanel({
 			// Error overlay props
 			errorInfo={errorInfo}
 			onClearError={handleClearError}
+			authMethods={session.authMethods}
+			isAuthenticating={session.state === "authenticating"}
+			onAuthenticate={agent.authenticate}
 			// Agent update notification props
 			agentUpdateNotification={agentUpdateNotification}
 			onClearAgentUpdate={handleClearAgentUpdate}

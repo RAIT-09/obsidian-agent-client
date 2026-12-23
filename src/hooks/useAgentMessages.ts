@@ -20,11 +20,16 @@ import type { AcpClient } from "../acp/acp-client";
 import type { IVaultAccess, NoteMetadata } from "../services/vault-service";
 import type { IWikilinkResolver } from "../utils/wikilink-resolver";
 import type { ISettingsAccess } from "../services/settings-service";
-import type { ErrorInfo } from "../types/errors";
+import { AcpErrorCode, type ErrorInfo } from "../types/errors";
 import type { IMentionService } from "../utils/mention-parser";
 import { preparePrompt, sendPreparedPrompt } from "../services/message-sender";
-import { extractErrorMessage } from "../utils/error-utils";
+import {
+	extractErrorCode,
+	extractErrorMessage,
+	toAcpError,
+} from "../utils/error-utils";
 import { promptInjectionForPrompts } from "../utils/prompt-injection";
+import type { RequireAuthOptions } from "./useAgentSession";
 import { Platform } from "obsidian";
 import { UpdateBatcher } from "../services/update-batcher";
 import {
@@ -105,6 +110,17 @@ export function useAgentMessages(
 	vaultAccess: IVaultAccess & IMentionService & IWikilinkResolver,
 	session: ChatSession,
 	setErrorInfo: (error: ErrorInfo | null) => void,
+	onAuthRequired?: (
+		error: unknown,
+		retry: () => Promise<void>,
+		options?: RequireAuthOptions,
+	) => void,
+	onAuthenticatingChange?: (
+		isAuthenticating: boolean,
+		owner?: symbol,
+		expectedSessionId?: string,
+	) => void,
+	onClearPendingAuth?: () => void,
 ): UseAgentMessagesReturn {
 	// ============================================================
 	// Message State
@@ -129,6 +145,17 @@ export function useAgentMessages(
 	// Track the current send promise so a new sendMessage() can wait for
 	// the previous one to settle before starting (avoids interleaved sends).
 	const sendPromiseRef = useRef<Promise<void> | null>(null);
+
+	// Ownership token for the send that currently holds automatic-auth progress.
+	const activeAutoAuthOwnerRef = useRef<symbol | null>(null);
+
+	const releaseActiveAutoAuth = useCallback(() => {
+		const activeOwner = activeAutoAuthOwnerRef.current;
+		if (activeOwner) {
+			activeAutoAuthOwnerRef.current = null;
+			onAuthenticatingChange?.(false, activeOwner);
+		}
+	}, [onAuthenticatingChange]);
 
 	// ============================================================
 	// Streaming Update Batching
@@ -170,10 +197,11 @@ export function useAgentMessages(
 	// Clean up on unmount
 	useEffect(() => {
 		return () => {
+			releaseActiveAutoAuth();
 			batcher.discard();
 			toolCallIndexRef.current.clear();
 		};
-	}, [batcher]);
+	}, [batcher, releaseActiveAutoAuth]);
 
 	// ============================================================
 	// Message Operations
@@ -220,16 +248,19 @@ export function useAgentMessages(
 			});
 		}
 
+		releaseActiveAutoAuth();
 		setIsSending(false);
-	}, [batcher]);
+	}, [batcher, releaseActiveAutoAuth]);
 
 	const clearMessages = useCallback((): void => {
+		++generationRef.current;
+		releaseActiveAutoAuth();
 		setMessages([]);
 		toolCallIndexRef.current.clear();
 		setLastUserMessage(null);
 		setIsSending(false);
 		setErrorInfo(null);
-	}, [setErrorInfo]);
+	}, [setErrorInfo, releaseActiveAutoAuth]);
 
 	const setInitialMessages = useCallback(
 		(
@@ -259,12 +290,13 @@ export function useAgentMessages(
 
 	const setMessagesFromLocal = useCallback(
 		(localMessages: ChatMessage[]): void => {
+			batcher.discard();
 			setMessages(localMessages);
 			rebuildToolCallIndex(localMessages, toolCallIndexRef.current);
 			setIsSending(false);
 			setErrorInfo(null);
 		},
-		[setErrorInfo],
+		[batcher, setErrorInfo],
 	);
 
 	const clearError = useCallback((): void => {
@@ -289,11 +321,17 @@ export function useAgentMessages(
 			// Wait for any in-flight send to settle (e.g. after cancel/stop)
 			// before starting a new one to avoid interleaved state updates.
 			if (sendPromiseRef.current) {
-				try { await sendPromiseRef.current; } catch { /* ignore */ }
+				try {
+					await sendPromiseRef.current;
+				} catch {
+					/* ignore */
+				}
 			}
 
 			const currentSessionId = session.sessionId;
 			const generation = ++generationRef.current;
+			releaseActiveAutoAuth();
+			onClearPendingAuth?.();
 			const settings = settingsAccess.getSnapshot();
 
 			const prepared = await preparePrompt(
@@ -321,6 +359,11 @@ export function useAgentMessages(
 				vaultAccess,
 				vaultAccess, // IMentionService (same object)
 			);
+
+			// Abort if clearMessages() or a newer sendMessage() ran while
+			// preparePrompt() was reading notes; otherwise this stale send
+			// would append its message and leave isSending stuck at true.
+			if (generationRef.current !== generation) return;
 
 			const userMessageContent: MessageContent[] = [];
 
@@ -370,6 +413,72 @@ export function useAgentMessages(
 			setIsSending(true);
 			setLastUserMessage(content);
 
+			const retryPrompt = async (): Promise<void> => {
+				if (generationRef.current !== generation) return;
+				setIsSending(true);
+				const retryPromise = (async () => {
+					try {
+						await agentClient.sendPrompt(
+							currentSessionId,
+							prepared.agentContent,
+						);
+						if (generationRef.current !== generation) return;
+						batcher.flush();
+						setIsSending(false);
+						setLastUserMessage(null);
+					} catch (retryError) {
+						if (generationRef.current !== generation) return;
+						batcher.flush();
+						setIsSending(false);
+						const retryAcpError = toAcpError(
+							retryError,
+							currentSessionId,
+						);
+						if (
+							extractErrorCode(retryError) ===
+								AcpErrorCode.AUTHENTICATION_REQUIRED &&
+							session.authMethods.length > 0 &&
+							onAuthRequired
+						) {
+							onAuthRequired(retryAcpError, retryPrompt, {
+								preserveSession: true,
+							});
+						} else {
+							setErrorInfo({
+								title: retryAcpError.title,
+								message: retryAcpError.message,
+								suggestion: retryAcpError.suggestion,
+							});
+						}
+					}
+				})();
+				sendPromiseRef.current = retryPromise;
+				try {
+					await retryPromise;
+				} catch {
+					// Error already handled inside retryPromise
+				} finally {
+					sendPromiseRef.current = null;
+				}
+			};
+
+			const authOwner = Symbol("prompt-auth");
+			let ownsAuthIndicator = false;
+			const handleAuthenticatingChange = (isAuthenticating: boolean) => {
+				if (isAuthenticating) {
+					if (generationRef.current !== generation) return;
+					ownsAuthIndicator = true;
+					activeAutoAuthOwnerRef.current = authOwner;
+					onAuthenticatingChange?.(true, authOwner, currentSessionId);
+				} else if (ownsAuthIndicator) {
+					ownsAuthIndicator = false;
+					if (activeAutoAuthOwnerRef.current === authOwner) {
+						activeAutoAuthOwnerRef.current = null;
+					}
+					onAuthenticatingChange?.(false, authOwner);
+				}
+			};
+
 			const sendPromise = (async () => {
 				try {
 					const result = await sendPreparedPrompt(
@@ -378,6 +487,7 @@ export function useAgentMessages(
 							agentContent: prepared.agentContent,
 							displayContent: prepared.displayContent,
 							authMethods: session.authMethods,
+							onAuthenticatingChange: handleAuthenticatingChange,
 						},
 						agentClient,
 					);
@@ -392,6 +502,21 @@ export function useAgentMessages(
 					if (result.success) {
 						setIsSending(false);
 						setLastUserMessage(null);
+					} else if (
+						result.requiresAuth &&
+						session.authMethods.length > 0 &&
+						onAuthRequired
+					) {
+						setIsSending(false);
+						onAuthRequired(
+							result.error ??
+								new Error("Authentication required"),
+							retryPrompt,
+							{
+								preserveSession: true,
+								authFailed: result.authFailed,
+							},
+						);
 					} else {
 						setIsSending(false);
 						setErrorInfo(
@@ -400,6 +525,7 @@ export function useAgentMessages(
 										title: result.error.title,
 										message: result.error.message,
 										suggestion: result.error.suggestion,
+										requiresAuth: result.requiresAuth,
 									}
 								: {
 										title: "Send Message Failed",
@@ -437,6 +563,10 @@ export function useAgentMessages(
 			shouldConvertToWsl,
 			addMessage,
 			setErrorInfo,
+			onAuthRequired,
+			onAuthenticatingChange,
+			releaseActiveAutoAuth,
+			onClearPendingAuth,
 			batcher,
 		],
 	);

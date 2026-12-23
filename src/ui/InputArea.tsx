@@ -12,6 +12,7 @@ import type AgentClientPlugin from "../plugin";
 import type { IChatViewHost } from "./view-host";
 import type { NoteMetadata } from "../services/vault-service";
 import type {
+	AuthenticationMethod,
 	SlashCommand,
 	SessionModeState,
 	SessionUsage,
@@ -261,6 +262,12 @@ export interface InputAreaProps {
 	errorInfo: ErrorInfo | null;
 	/** Callback to clear the error */
 	onClearError: () => void;
+	/** Available ACP authentication methods for interactive sign-in */
+	authMethods?: AuthenticationMethod[];
+	/** Whether ACP authentication is currently in progress */
+	isAuthenticating?: boolean;
+	/** Callback invoked when the user chooses an authentication method */
+	onAuthenticate?: (methodId: string) => Promise<void>;
 	/** Agent update notification (version update or migration) */
 	agentUpdateNotification: AgentUpdateNotification | null;
 	/** Callback to dismiss the agent update notification */
@@ -318,6 +325,9 @@ export function InputArea({
 	// Error overlay props
 	errorInfo,
 	onClearError,
+	authMethods,
+	isAuthenticating = false,
+	onAuthenticate,
 	// Agent update notification props
 	agentUpdateNotification,
 	onClearAgentUpdate,
@@ -1070,6 +1080,9 @@ export function InputArea({
 					onClose={onClearError}
 					showEmojis={showEmojis}
 					view={view}
+					authMethods={authMethods}
+					isAuthenticating={isAuthenticating}
+					onAuthenticate={onAuthenticate}
 				/>
 			)}
 

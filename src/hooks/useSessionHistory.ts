@@ -12,6 +12,11 @@ import type {
 } from "../types/session";
 import type { ChatMessage } from "../types/chat";
 import { extractErrorMessage } from "../utils/error-utils";
+import {
+	isAuthenticationRequired,
+	type RequireAuthOptions,
+	type SessionLoadRollbackState,
+} from "../services/session-state";
 import { truncateTitle } from "../utils/text";
 import { getLogger } from "../utils/logger";
 import { appendUniqueSessions, nextPageCursor } from "../utils/session-list";
@@ -97,12 +102,28 @@ export interface UseSessionHistoryOptions {
 	agentCwd: string;
 	/** Callback invoked when a session is loaded/resumed/forked */
 	onSessionLoad: SessionLoadCallback;
+	/** Roll back the optimistic UI session selection when load/resume fails.
+	 * Returns true when a prior non-null session was restored.
+	 */
+	onSessionRollback?: (
+		attemptedSessionId: string,
+		previous: SessionLoadRollbackState,
+		expectedGeneration?: number,
+	) => boolean;
+	/** Read the current session lifecycle generation (used to skip stale rollbacks) */
+	getSessionGeneration?: () => number;
 	/** Callback invoked when messages should be restored from local storage */
 	onMessagesRestore?: MessagesRestoreCallback;
 	/** Control whether useMessages ignores incoming updates (for history replay suppression) */
 	onIgnoreUpdates?: (ignore: boolean) => void;
 	/** Clear messages before restoring from local storage */
 	onClearMessages?: () => void;
+	/** Called when session/load, session/resume, or session/fork fails with -32000 and authMethods exist */
+	onAuthRequired?: (
+		error: unknown,
+		retry: () => Promise<void>,
+		options?: RequireAuthOptions,
+	) => void;
 }
 
 /**
@@ -165,16 +186,28 @@ export interface UseSessionHistoryReturn {
 	 * Only available if canRestore is true.
 	 * @param sessionId - Session to restore
 	 * @param cwd - Working directory for the session
+	 * @param onSuccess - Optional callback invoked once restoration completes (including after auth retry)
+	 * @param previousMessages - Optional pre-clear transcript snapshot to restore if rollback keeps the prior session
 	 */
-	restoreSession: (sessionId: string, cwd: string) => Promise<void>;
+	restoreSession: (
+		sessionId: string,
+		cwd: string,
+		onSuccess?: () => void,
+		previousMessages?: ChatMessage[],
+	) => Promise<void>;
 
 	/**
 	 * Fork a specific session to create a new branch.
 	 * Only available if canFork is true.
 	 * @param sessionId - Session to fork
 	 * @param cwd - Working directory for the session
+	 * @param onSuccess - Optional callback invoked once fork completes (including after auth retry)
 	 */
-	forkSession: (sessionId: string, cwd: string) => Promise<void>;
+	forkSession: (
+		sessionId: string,
+		cwd: string,
+		onSuccess?: () => void,
+	) => Promise<void>;
 
 	/**
 	 * Delete a session: on the agent side when canDelete, then the local
@@ -294,10 +327,16 @@ export function useSessionHistory(
 		settingsAccess,
 		agentCwd,
 		onSessionLoad,
+		onSessionRollback,
+		getSessionGeneration,
 		onMessagesRestore,
 		onIgnoreUpdates,
 		onClearMessages,
+		onAuthRequired,
 	} = options;
+
+	const sessionRef = useRef(session);
+	sessionRef.current = session;
 
 	// Derive capability flags from session.agentCapabilities
 	const capabilities: SessionCapabilityFlags = useMemo(
@@ -646,25 +685,76 @@ export function useSessionHistory(
 		[agentClient],
 	);
 
+	// Bumped by every restoreSession/forkSession attempt so a superseded
+	// switch's late completion or failure cannot overwrite a newer switch or
+	// arm a stale auth retry.
+	const switchGenerationRef = useRef(0);
+
+	const restoreSessionRef = useRef<
+		(
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+			previousMessages?: ChatMessage[],
+		) => Promise<void>
+	>(async () => {});
+	const forkSessionRef = useRef<
+		(
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+		) => Promise<void>
+	>(async () => {});
+
 	/**
 	 * Restore a specific session by ID.
 	 * Uses load if available (with history replay), otherwise resume (without history replay).
 	 */
 	const restoreSession = useCallback(
-		async (sessionId: string, cwd: string) => {
+		async (
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+			previousMessages?: ChatMessage[],
+		): Promise<void> => {
+			// Single-flight guard: a chat view has one ACP connection and one
+			// active session filter, so ignore overlapping restore/fork requests.
+			if (pendingSessionSwitchesRef.current > 0) {
+				return;
+			}
 			changePendingSessionSwitches(1);
 			setError(null);
+
+			const switchGen = ++switchGenerationRef.current;
+			const loadGeneration = getSessionGeneration?.();
+			const isCurrentAttempt = () =>
+				switchGen === switchGenerationRef.current &&
+				(loadGeneration === undefined ||
+					loadGeneration === getSessionGeneration?.());
+			const previousSession: SessionLoadRollbackState = {
+				sessionId: sessionRef.current.sessionId,
+				state: sessionRef.current.state,
+				modes: sessionRef.current.modes,
+				configOptions: sessionRef.current.configOptions,
+				usage: sessionRef.current.usage,
+			};
+			// Tracks whether the agent accepted loadSession/resumeSession. Once
+			// committed on the agent, a subsequent local storage error must not
+			// roll back only the UI while AcpClient stays on the resumed session.
+			let agentSessionCommitted = false;
 
 			try {
 				// IMPORTANT: Update session.sessionId BEFORE calling restore
 				// so that session/update notifications are not ignored
 				onSessionLoad(sessionId, undefined, undefined);
 				const promptInjection = await savedPromptInjection(sessionId);
+				if (!isCurrentAttempt()) return;
 
 				if (capabilities.canLoad) {
 					// Check local messages first to decide whether to use them or agent replay
 					const localMessages =
 						await settingsAccess.loadSessionMessages(sessionId);
+					if (!isCurrentAttempt()) return;
 
 					if (localMessages && onMessagesRestore) {
 						// Local messages available: ignore agent replay, restore from local
@@ -676,6 +766,8 @@ export function useSessionHistory(
 								cwd,
 								promptInjection,
 							);
+							agentSessionCommitted = true;
+							if (!isCurrentAttempt()) return;
 							onSessionLoad(
 								result.sessionId,
 								result.modes,
@@ -692,6 +784,8 @@ export function useSessionHistory(
 							cwd,
 							promptInjection,
 						);
+						agentSessionCommitted = true;
+						if (!isCurrentAttempt()) return;
 						onSessionLoad(
 							result.sessionId,
 							result.modes,
@@ -705,6 +799,8 @@ export function useSessionHistory(
 						cwd,
 						promptInjection,
 					);
+					agentSessionCommitted = true;
+					if (!isCurrentAttempt()) return;
 					onSessionLoad(
 						result.sessionId,
 						result.modes,
@@ -714,13 +810,55 @@ export function useSessionHistory(
 					// Resume doesn't return history, so restore from local storage
 					const localMessages =
 						await settingsAccess.loadSessionMessages(sessionId);
+					if (!isCurrentAttempt()) return;
 					if (localMessages && onMessagesRestore) {
 						onMessagesRestore(localMessages);
 					}
 				} else {
 					throw new Error("Session restoration is not supported");
 				}
+
+				if (!isCurrentAttempt()) return;
+				onSuccess?.();
 			} catch (err) {
+				if (!isCurrentAttempt()) {
+					return;
+				}
+				if (
+					isAuthenticationRequired(
+						err,
+						sessionRef.current.authMethods,
+					) &&
+					onAuthRequired
+				) {
+					onAuthRequired(err, () => {
+						if (!isCurrentAttempt()) {
+							return Promise.resolve();
+						}
+						return restoreSessionRef.current(
+							sessionId,
+							cwd,
+							onSuccess,
+						);
+					});
+					return;
+				}
+				if (!agentSessionCommitted) {
+					const restoredPriorSession =
+						onSessionRollback?.(
+							sessionId,
+							previousSession,
+							loadGeneration,
+						) ?? false;
+					if (
+						restoredPriorSession &&
+						previousMessages &&
+						previousMessages.length > 0 &&
+						onMessagesRestore
+					) {
+						onMessagesRestore(previousMessages);
+					}
+				}
 				const errorMessage = extractErrorMessage(err);
 				setError(`Failed to restore session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
@@ -734,13 +872,17 @@ export function useSessionHistory(
 			capabilities.canLoad,
 			capabilities.canResume,
 			onSessionLoad,
+			onSessionRollback,
+			getSessionGeneration,
 			settingsAccess,
 			savedPromptInjection,
 			onMessagesRestore,
 			onIgnoreUpdates,
 			onClearMessages,
+			onAuthRequired,
 		],
 	);
+	restoreSessionRef.current = restoreSession;
 
 	/**
 	 * Fork a specific session to create a new branch.
@@ -748,16 +890,39 @@ export function useSessionHistory(
 	 * Restores messages from the original session's local storage since agent doesn't return history.
 	 */
 	const forkSession = useCallback(
-		async (sessionId: string, cwd: string) => {
+		async (
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+		): Promise<void> => {
+			// Single-flight guard: ignore overlapping restore/fork requests.
+			if (pendingSessionSwitchesRef.current > 0) {
+				return;
+			}
 			changePendingSessionSwitches(1);
 			setError(null);
 
+			const switchGen = ++switchGenerationRef.current;
+			const loadGeneration = getSessionGeneration?.();
+			const isCurrentAttempt = () =>
+				switchGen === switchGenerationRef.current &&
+				(loadGeneration === undefined ||
+					loadGeneration === getSessionGeneration?.());
+
 			try {
+				const promptInjection = await savedPromptInjection(sessionId);
+				if (!isCurrentAttempt()) return;
 				const result = await agentClient.forkSession(
 					sessionId,
 					cwd,
-					await savedPromptInjection(sessionId),
+					promptInjection,
 				);
+				if (!isCurrentAttempt()) return;
+
+				// Clear the prior session's transcript only once fork succeeds,
+				// so a failed or auth-gated fork leaves the active session's
+				// transcript intact and avoids truncating saved history on disk.
+				onClearMessages?.();
 
 				// Update with new session ID and modes/models from result
 				// For fork, the new session ID is returned in result
@@ -770,6 +935,7 @@ export function useSessionHistory(
 				// Fork doesn't return history, so restore from original session's local storage
 				const localMessages =
 					await settingsAccess.loadSessionMessages(sessionId);
+				if (!isCurrentAttempt()) return;
 				if (localMessages && onMessagesRestore) {
 					onMessagesRestore(localMessages);
 				}
@@ -809,7 +975,38 @@ export function useSessionHistory(
 
 				// Invalidate cache since a new session was created
 				invalidateCache();
+				if (!isCurrentAttempt()) return;
+				onSuccess?.();
 			} catch (err) {
+				if (!isCurrentAttempt()) {
+					return;
+				}
+				if (
+					isAuthenticationRequired(
+						err,
+						sessionRef.current.authMethods,
+					) &&
+					onAuthRequired
+				) {
+					onAuthRequired(
+						err,
+						() => {
+							if (!isCurrentAttempt()) {
+								return Promise.resolve();
+							}
+							return forkSessionRef.current(
+								sessionId,
+								cwd,
+								onSuccess,
+							);
+						},
+						{
+							preserveSession:
+								sessionRef.current.sessionId !== null,
+						},
+					);
+					return;
+				}
 				const errorMessage = extractErrorMessage(err);
 				setError(`Failed to fork session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
@@ -821,15 +1018,19 @@ export function useSessionHistory(
 			agentClient,
 			changePendingSessionSwitches,
 			onSessionLoad,
+			getSessionGeneration,
 			settingsAccess,
 			savedPromptInjection,
 			promptInjectionToSave,
 			onMessagesRestore,
+			onClearMessages,
 			invalidateCache,
 			session.agentId,
 			sessions,
+			onAuthRequired,
 		],
 	);
+	forkSessionRef.current = forkSession;
 
 	/**
 	 * Delete a session (local metadata + message file).
@@ -909,11 +1110,7 @@ export function useSessionHistory(
 	 * Called when the first message is sent in a new session.
 	 */
 	const saveSessionLocally = useCallback(
-		async (
-			sessionId: string,
-			messageContent: string,
-			embedId?: string,
-		) => {
+		async (sessionId: string, messageContent: string, embedId?: string) => {
 			if (!session.agentId) return;
 
 			const title = truncateTitle(messageContent);

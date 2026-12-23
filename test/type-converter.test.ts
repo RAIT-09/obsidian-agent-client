@@ -55,3 +55,40 @@ describe("AcpTypeConverter.toInitializeResult sessionCapabilities", () => {
 		expect(sessionCaps(undefined)).toBeUndefined();
 	});
 });
+
+describe("AcpTypeConverter.toInitializeResult authMethods", () => {
+	it("preserves agent auth methods and excludes terminal auth methods", () => {
+		const response: InitializeResponse = {
+			protocolVersion: 1,
+			authMethods: [
+				{
+					id: "github_oauth",
+					name: "Sign in with GitHub",
+					description: "Authenticate via GitHub OAuth",
+				},
+				{
+					type: "terminal",
+					id: "cli_login",
+					name: "Terminal login",
+					description: "Run interactive login in terminal",
+				},
+			],
+		};
+
+		expect(
+			AcpTypeConverter.toInitializeResult(response).authMethods,
+		).toEqual([
+			{
+				id: "github_oauth",
+				name: "Sign in with GitHub",
+				description: "Authenticate via GitHub OAuth",
+			},
+		]);
+	});
+
+	it("returns an empty list when authMethods is omitted", () => {
+		expect(AcpTypeConverter.toInitializeResult(init()).authMethods).toEqual(
+			[],
+		);
+	});
+});

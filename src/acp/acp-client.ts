@@ -118,6 +118,8 @@ export class AcpClient {
 	private isInitializedFlag = false;
 	private currentAgentId: string | null = null;
 	private currentSessionId: string | null = null;
+	/** Monotonic counter for session switches so a stale failed load/resume cannot roll back a newer switch. */
+	private sessionSwitchSeq = 0;
 	/** Whether the agent takes `systemPrompt` (`sessionCapabilities.systemPrompt`) */
 	private takesSystemPrompt = false;
 	/**
@@ -194,6 +196,7 @@ export class AcpClient {
 		this.isInitializedFlag = false;
 		this.currentAgentId = null;
 		this.takesSystemPrompt = false;
+		++this.sessionSwitchSeq;
 
 		this.currentConfig = config;
 
@@ -589,6 +592,7 @@ export class AcpClient {
 	async newSession(workingDirectory: string): Promise<SessionResult> {
 		const connection = this.requireConnection();
 		const agentId = this.currentAgentId;
+		const switchSeq = ++this.sessionSwitchSeq;
 
 		try {
 			this.logger.log("[AcpClient] Creating new session...");
@@ -616,7 +620,9 @@ export class AcpClient {
 				response.sessionId,
 				response,
 			);
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
 			this.logger.error("[AcpClient] New Session Error:", error);
@@ -626,17 +632,18 @@ export class AcpClient {
 
 	/**
 	 * Authenticate with the agent using a specific method.
+	 * Resolves on success; throws the underlying ACP error on failure so
+	 * callers can surface actionable diagnostics.
 	 */
-	async authenticate(methodId: string): Promise<boolean> {
+	async authenticate(methodId: string): Promise<void> {
 		const connection = this.requireConnection();
 
 		try {
 			await connection.agent.request("authenticate", { methodId });
 			this.logger.log("[AcpClient] ✅ authenticate ok:", methodId);
-			return true;
 		} catch (error: unknown) {
 			this.logger.error("[AcpClient] Authentication Error:", error);
-			return false;
+			throw error;
 		}
 	}
 
@@ -788,6 +795,7 @@ export class AcpClient {
 		this.isInitializedFlag = false;
 		this.currentAgentId = null;
 		this.currentSessionId = null;
+		++this.sessionSwitchSeq;
 		this.takesSystemPrompt = false;
 		// sessionPromptInjection stays: a turn that ends after a restart still
 		// saves its session with the instructions it was set up with.
@@ -1117,6 +1125,8 @@ export class AcpClient {
 		);
 
 		// Set sessionId before await so replay updates pass the sessionId filter
+		const switchSeq = ++this.sessionSwitchSeq;
+		const previousSessionId = this.currentSessionId;
 		this.currentSessionId = sessionId;
 
 		try {
@@ -1135,9 +1145,14 @@ export class AcpClient {
 				sessionId,
 				response,
 			);
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = previousSessionId;
+			}
 			this.logger.error("[AcpClient] Load Session Error:", error);
 			throw error;
 		}
@@ -1166,6 +1181,8 @@ export class AcpClient {
 		);
 
 		// Set sessionId before await so any updates pass the sessionId filter
+		const switchSeq = ++this.sessionSwitchSeq;
+		const previousSessionId = this.currentSessionId;
 		this.currentSessionId = sessionId;
 
 		try {
@@ -1184,9 +1201,14 @@ export class AcpClient {
 				sessionId,
 				response,
 			);
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = previousSessionId;
+			}
 			this.logger.error("[AcpClient] Resume Session Error:", error);
 			throw error;
 		}
@@ -1210,6 +1232,7 @@ export class AcpClient {
 	): Promise<SessionResult> {
 		const connection = this.requireConnection();
 		const agentId = this.currentAgentId;
+		const switchSeq = ++this.sessionSwitchSeq;
 		const instructions = this.systemPromptInstructions(
 			promptInjection ?? this.recordedPromptInjection(sessionId),
 		);
@@ -1241,7 +1264,9 @@ export class AcpClient {
 				response.sessionId,
 				response,
 			);
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
 			this.logger.error("[AcpClient] Fork Session Error:", error);

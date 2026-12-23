@@ -51,6 +51,8 @@ export function useHistoryModal(
 } {
 	const logger = getLogger();
 	const historyModalRef = useRef<SessionHistoryModal | null>(null);
+	const messagesRef = useRef(agent.messages);
+	messagesRef.current = agent.messages;
 	const filters = useSettingsSelector(
 		plugin,
 		selectHistoryFilters,
@@ -68,14 +70,28 @@ export function useHistoryModal(
 
 	const handleRestoreSession = useCallback(
 		async (sessionId: string, cwd: string) => {
-			try {
-				logger.log(`[ChatPanel] Restoring session: ${sessionId}`);
-				agent.clearMessages();
-				await sessionHistory.restoreSession(sessionId, cwd);
+			if (sessionHistory.hasPendingSessionSwitch()) {
+				return;
+			}
+			const onSuccess = () => {
 				onAgentCwdChange?.(
 					Platform.isWin ? convertWslPathToWindows(cwd) : cwd,
 				);
 				new Notice("[Agent Client] Session restored");
+			};
+			try {
+				logger.log(`[ChatPanel] Restoring session: ${sessionId}`);
+				// Snapshot before clearing so a failed restore rolling back to
+				// the active session restores its transcript instead of leaving
+				// it empty (which would overwrite saved history on the next turn).
+				const previousMessages = messagesRef.current;
+				agent.clearMessages();
+				await sessionHistory.restoreSession(
+					sessionId,
+					cwd,
+					onSuccess,
+					previousMessages,
+				);
 			} catch (error) {
 				new Notice("[Agent Client] Failed to restore session");
 				logger.error("Session restore error:", error);
@@ -84,6 +100,7 @@ export function useHistoryModal(
 		[
 			logger,
 			agent.clearMessages,
+			sessionHistory.hasPendingSessionSwitch,
 			sessionHistory.restoreSession,
 			onAgentCwdChange,
 		],
@@ -91,14 +108,21 @@ export function useHistoryModal(
 
 	const handleForkSession = useCallback(
 		async (sessionId: string, cwd: string) => {
-			try {
-				logger.log(`[ChatPanel] Forking session: ${sessionId}`);
-				agent.clearMessages();
-				await sessionHistory.forkSession(sessionId, cwd);
+			if (sessionHistory.hasPendingSessionSwitch()) {
+				return;
+			}
+			const onSuccess = () => {
 				onAgentCwdChange?.(
 					Platform.isWin ? convertWslPathToWindows(cwd) : cwd,
 				);
 				new Notice("[Agent Client] Session forked");
+			};
+			try {
+				logger.log(`[ChatPanel] Forking session: ${sessionId}`);
+				// Do not clear messages before forkSession: fork does not replay
+				// updates, and clearing upfront would wipe the active session's
+				// transcript if fork fails or requires authentication.
+				await sessionHistory.forkSession(sessionId, cwd, onSuccess);
 			} catch (error) {
 				new Notice("[Agent Client] Failed to fork session");
 				logger.error("Session fork error:", error);
@@ -106,7 +130,7 @@ export function useHistoryModal(
 		},
 		[
 			logger,
-			agent.clearMessages,
+			sessionHistory.hasPendingSessionSwitch,
 			sessionHistory.forkSession,
 			onAgentCwdChange,
 		],
@@ -198,8 +222,8 @@ export function useHistoryModal(
 		historyModalRef.current.open();
 		void sessionHistory.fetchSessions(
 			sessionHistory.canList &&
-			(sessionHistory.canRestore || sessionHistory.canFork) &&
-			!filters.currentVaultOnly
+				(sessionHistory.canRestore || sessionHistory.canFork) &&
+				!filters.currentVaultOnly
 				? undefined
 				: vaultPath,
 		);

@@ -324,7 +324,20 @@ export class AcpTypeConverter {
 
 		return {
 			protocolVersion: initResult.protocolVersion,
-			authMethods: initResult.authMethods || [],
+			// Terminal auth methods MUST NOT be passed to ACP `authenticate`.
+			// Keep only agent auth methods (omitted `type` or `type === "agent"`).
+			authMethods: (initResult.authMethods || [])
+				.filter(
+					(m) =>
+						!("type" in m) ||
+						m.type === undefined ||
+						(m.type as string) === "agent",
+				)
+				.map((m) => ({
+					id: m.id,
+					name: m.name,
+					description: m.description ?? null,
+				})),
 			promptCapabilities: {
 				image: promptCaps?.image ?? false,
 				audio: promptCaps?.audio ?? false,

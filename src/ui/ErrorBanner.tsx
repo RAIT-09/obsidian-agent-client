@@ -1,7 +1,8 @@
 import * as React from "react";
-const { useEffect } = React;
+const { useEffect, useState } = React;
 import { setIcon } from "obsidian";
 import type { ErrorInfo, OverlayVariant } from "../types/errors";
+import type { AuthenticationMethod } from "../types/session";
 import { LucideIcon } from "./shared/IconButton";
 import type { IChatViewHost } from "./view-host";
 
@@ -16,6 +17,12 @@ export interface ErrorBannerProps {
 	view: IChatViewHost;
 	/** Visual variant. Defaults to "error" for backward compatibility. */
 	variant?: OverlayVariant;
+	/** Advertised ACP authentication methods (shown when errorInfo.requiresAuth is true) */
+	authMethods?: AuthenticationMethod[];
+	/** Whether ACP authentication is currently in progress */
+	isAuthenticating?: boolean;
+	/** Callback invoked when the user chooses an authentication method */
+	onAuthenticate?: (methodId: string) => Promise<void>;
 }
 
 /**
@@ -36,7 +43,18 @@ export function ErrorBanner({
 	showEmojis,
 	view,
 	variant = "error",
+	authMethods,
+	isAuthenticating = false,
+	onAuthenticate,
 }: ErrorBannerProps) {
+	const [activeMethodId, setActiveMethodId] = useState<string | null>(null);
+
+	useEffect(() => {
+		if (!isAuthenticating) {
+			setActiveMethodId(null);
+		}
+	}, [isAuthenticating]);
+
 	// Handle Escape key to close
 	useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
@@ -49,9 +67,17 @@ export function ErrorBanner({
 		view.registerDomEvent(activeDocument, "keydown", handleKeyDown);
 	}, [onClose, view]);
 
+	const effectiveVariant: OverlayVariant = isAuthenticating
+		? "info"
+		: variant;
+	const showAuthActions =
+		Boolean(errorInfo.requiresAuth) &&
+		Boolean(onAuthenticate) &&
+		(authMethods?.length ?? 0) > 0;
+
 	return (
 		<div
-			className={`agent-client-error-overlay agent-client-error-overlay--${variant}`}
+			className={`agent-client-error-overlay agent-client-error-overlay--${effectiveVariant}`}
 		>
 			<div className="agent-client-error-overlay-header">
 				<h4 className="agent-client-error-overlay-title">
@@ -74,13 +100,13 @@ export function ErrorBanner({
 			</p>
 			{errorInfo.suggestion && (
 				<div className="agent-client-error-overlay-suggestion">
-					{showEmojis && variant === "error" && (
+					{showEmojis && effectiveVariant === "error" && (
 						<LucideIcon
 							name="circle-alert"
 							className="agent-client-error-overlay-suggestion-icon"
 						/>
 					)}
-					{variant !== "error" ? (
+					{effectiveVariant !== "error" ? (
 						<code className="agent-client-error-overlay-code">
 							{errorInfo.suggestion}
 						</code>
@@ -98,6 +124,40 @@ export function ErrorBanner({
 				>
 					{errorInfo.link.text}
 				</a>
+			)}
+			{showAuthActions && authMethods && onAuthenticate && (
+				<div className="agent-client-error-overlay-actions">
+					{authMethods.map((method) => {
+						const isPending =
+							isAuthenticating &&
+							(activeMethodId === method.id ||
+								(activeMethodId === null &&
+									authMethods.length === 1));
+						return (
+							<button
+								key={method.id}
+								type="button"
+								className="agent-client-error-overlay-action-button mod-cta"
+								title={method.description || undefined}
+								disabled={isAuthenticating}
+								onClick={() => {
+									setActiveMethodId(method.id);
+									void onAuthenticate(method.id);
+								}}
+							>
+								{showEmojis && (
+									<LucideIcon
+										name="log-in"
+										className="agent-client-error-overlay-action-icon"
+									/>
+								)}
+								<span>
+									{isPending ? "Signing in..." : method.name}
+								</span>
+							</button>
+						);
+					})}
+				</div>
 			)}
 		</div>
 	);

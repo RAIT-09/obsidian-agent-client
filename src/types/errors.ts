@@ -58,6 +58,12 @@ export interface ErrorInfo {
 
 	/** Optional external link rendered as an actionable anchor (e.g. docs). */
 	link?: { text: string; url: string };
+
+	/**
+	 * Whether this error can be resolved via the session's advertised ACP
+	 * authentication methods.
+	 */
+	requiresAuth?: boolean;
 }
 
 // ============================================================================
