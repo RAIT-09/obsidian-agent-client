@@ -268,4 +268,32 @@ describe("AcpClient authenticate and auth errors", () => {
 				.currentSessionId,
 		).toBe("existing");
 	});
+
+	it("does not roll back currentSessionId when an earlier overlapping loadSession fails after a newer loadSession of the same session succeeds", async () => {
+		let rejectFirst!: (err: Error) => void;
+		let loadCalls = 0;
+		const client = clientWithRequestHandler((method) => {
+			if (method === "session/new") {
+				return Promise.resolve({ sessionId: "session-a" });
+			}
+			loadCalls += 1;
+			if (loadCalls === 1) {
+				return new Promise((_, reject) => {
+					rejectFirst = reject;
+				});
+			}
+			return Promise.resolve({});
+		});
+
+		await client.newSession("/vault");
+		const firstLoad = client.loadSession("session-b", "/vault");
+		await client.loadSession("session-b", "/vault");
+
+		rejectFirst(new Error("stale failure"));
+		await expect(firstLoad).rejects.toThrow("stale failure");
+		expect(
+			(client as unknown as { currentSessionId: string | null })
+				.currentSessionId,
+		).toBe("session-b");
+	});
 });

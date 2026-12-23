@@ -118,6 +118,8 @@ export class AcpClient {
 	private isInitializedFlag = false;
 	private currentAgentId: string | null = null;
 	private currentSessionId: string | null = null;
+	/** Monotonic counter for session switches so a stale failed load/resume cannot roll back a newer switch. */
+	private sessionSwitchSeq = 0;
 	/** Whether the agent takes `systemPrompt` (`sessionCapabilities.systemPrompt`) */
 	private takesSystemPrompt = false;
 	/**
@@ -194,6 +196,7 @@ export class AcpClient {
 		this.isInitializedFlag = false;
 		this.currentAgentId = null;
 		this.takesSystemPrompt = false;
+		++this.sessionSwitchSeq;
 
 		this.currentConfig = config;
 
@@ -616,6 +619,7 @@ export class AcpClient {
 				response.sessionId,
 				response,
 			);
+			++this.sessionSwitchSeq;
 			this.currentSessionId = result.sessionId;
 			return result;
 		} catch (error) {
@@ -789,6 +793,7 @@ export class AcpClient {
 		this.isInitializedFlag = false;
 		this.currentAgentId = null;
 		this.currentSessionId = null;
+		++this.sessionSwitchSeq;
 		this.takesSystemPrompt = false;
 		// sessionPromptInjection stays: a turn that ends after a restart still
 		// saves its session with the instructions it was set up with.
@@ -1118,6 +1123,7 @@ export class AcpClient {
 		);
 
 		// Set sessionId before await so replay updates pass the sessionId filter
+		const switchSeq = ++this.sessionSwitchSeq;
 		const previousSessionId = this.currentSessionId;
 		this.currentSessionId = sessionId;
 
@@ -1137,10 +1143,12 @@ export class AcpClient {
 				sessionId,
 				response,
 			);
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
-			if (this.currentSessionId === sessionId) {
+			if (this.sessionSwitchSeq === switchSeq) {
 				this.currentSessionId = previousSessionId;
 			}
 			this.logger.error("[AcpClient] Load Session Error:", error);
@@ -1171,6 +1179,7 @@ export class AcpClient {
 		);
 
 		// Set sessionId before await so any updates pass the sessionId filter
+		const switchSeq = ++this.sessionSwitchSeq;
 		const previousSessionId = this.currentSessionId;
 		this.currentSessionId = sessionId;
 
@@ -1190,10 +1199,12 @@ export class AcpClient {
 				sessionId,
 				response,
 			);
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
-			if (this.currentSessionId === sessionId) {
+			if (this.sessionSwitchSeq === switchSeq) {
 				this.currentSessionId = previousSessionId;
 			}
 			this.logger.error("[AcpClient] Resume Session Error:", error);
@@ -1250,6 +1261,7 @@ export class AcpClient {
 				response.sessionId,
 				response,
 			);
+			++this.sessionSwitchSeq;
 			this.currentSessionId = result.sessionId;
 			return result;
 		} catch (error) {

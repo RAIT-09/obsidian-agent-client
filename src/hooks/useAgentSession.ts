@@ -161,6 +161,10 @@ export function useAgentSession(
 		token: symbol;
 		generation: number;
 	} | null>(null);
+	// Tracks the latest optimistic/loaded session ID synchronously so rollback
+	// works for immediate failures before React commits while rejecting stale
+	// failures after another load/reload took over.
+	const activeLoadSessionIdRef = useRef<string | null>(null);
 	const createSessionRef = useRef<
 		(overrideAgentId?: string, overrideCwd?: string) => Promise<void>
 	>(async () => {});
@@ -212,6 +216,7 @@ export function useAgentSession(
 					pendingAuthRetryRef.current = null;
 					isAuthenticatingRef.current = false;
 					autoAuthOwnerRef.current = null;
+					activeLoadSessionIdRef.current = null;
 					setIsAuthRequired(false);
 					setSession((prev) => ({ ...prev, state: "error" }));
 					setErrorInfo({
@@ -235,6 +240,7 @@ export function useAgentSession(
 			pendingAuthRetryRef.current = null;
 			isAuthenticatingRef.current = false;
 			autoAuthOwnerRef.current = null;
+			activeLoadSessionIdRef.current = null;
 			setIsAuthRequired(false);
 
 			const effectiveCwd = overrideCwd || workingDirectory;
@@ -396,6 +402,7 @@ export function useAgentSession(
 		pendingAuthRetryRef.current = null;
 		isAuthenticatingRef.current = false;
 		autoAuthOwnerRef.current = null;
+		activeLoadSessionIdRef.current = null;
 		setIsAuthRequired(false);
 		const s = sessionRef.current;
 		if (s.sessionId) {
@@ -422,6 +429,7 @@ export function useAgentSession(
 		pendingAuthRetryRef.current = null;
 		isAuthenticatingRef.current = false;
 		autoAuthOwnerRef.current = null;
+		activeLoadSessionIdRef.current = null;
 		setIsAuthRequired(false);
 		const currentAgentId = sessionRef.current.agentId;
 		await agentClient.disconnect();
@@ -579,6 +587,10 @@ export function useAgentSession(
 			modes?: SessionModeState,
 			configOptions?: SessionConfigOption[],
 		) => {
+			// Record synchronously before any await so immediate load failures
+			// (before React commits) and concurrent reloads are distinguished.
+			activeLoadSessionIdRef.current = sessionId;
+
 			// Pre-compute restored config BEFORE marking ready to avoid a UI
 			// race where the dropdowns briefly show the agent's current values
 			// before the user's saved selection is re-applied. See the matching
@@ -662,15 +674,14 @@ export function useAgentSession(
 			) {
 				return false;
 			}
-			const current = sessionRef.current;
+			if (activeLoadSessionIdRef.current !== attemptedSessionId) {
+				return false;
+			}
+			activeLoadSessionIdRef.current = previous.sessionId;
 			setSession((prev) =>
 				rollbackSessionLoadState(prev, attemptedSessionId, previous),
 			);
-			return (
-				previous.sessionId !== null &&
-				(current.sessionId === attemptedSessionId ||
-					current.sessionId === previous.sessionId)
-			);
+			return previous.sessionId !== null;
 		},
 		[],
 	);

@@ -685,6 +685,11 @@ export function useSessionHistory(
 		[agentClient],
 	);
 
+	// Bumped by every restoreSession/forkSession attempt so a superseded
+	// switch's late completion or failure cannot overwrite a newer switch or
+	// arm a stale auth retry.
+	const switchGenerationRef = useRef(0);
+
 	const restoreSessionRef = useRef<
 		(
 			sessionId: string,
@@ -715,7 +720,12 @@ export function useSessionHistory(
 			changePendingSessionSwitches(1);
 			setError(null);
 
+			const switchGen = ++switchGenerationRef.current;
 			const loadGeneration = getSessionGeneration?.();
+			const isCurrentAttempt = () =>
+				switchGen === switchGenerationRef.current &&
+				(loadGeneration === undefined ||
+					loadGeneration === getSessionGeneration?.());
 			const previousSession: SessionLoadRollbackState = {
 				sessionId: sessionRef.current.sessionId,
 				state: sessionRef.current.state,
@@ -723,17 +733,23 @@ export function useSessionHistory(
 				configOptions: sessionRef.current.configOptions,
 				usage: sessionRef.current.usage,
 			};
+			// Tracks whether the agent accepted loadSession/resumeSession. Once
+			// committed on the agent, a subsequent local storage error must not
+			// roll back only the UI while AcpClient stays on the resumed session.
+			let agentSessionCommitted = false;
 
 			try {
 				// IMPORTANT: Update session.sessionId BEFORE calling restore
 				// so that session/update notifications are not ignored
 				onSessionLoad(sessionId, undefined, undefined);
 				const promptInjection = await savedPromptInjection(sessionId);
+				if (!isCurrentAttempt()) return;
 
 				if (capabilities.canLoad) {
 					// Check local messages first to decide whether to use them or agent replay
 					const localMessages =
 						await settingsAccess.loadSessionMessages(sessionId);
+					if (!isCurrentAttempt()) return;
 
 					if (localMessages && onMessagesRestore) {
 						// Local messages available: ignore agent replay, restore from local
@@ -745,6 +761,8 @@ export function useSessionHistory(
 								cwd,
 								promptInjection,
 							);
+							agentSessionCommitted = true;
+							if (!isCurrentAttempt()) return;
 							onSessionLoad(
 								result.sessionId,
 								result.modes,
@@ -761,6 +779,8 @@ export function useSessionHistory(
 							cwd,
 							promptInjection,
 						);
+						agentSessionCommitted = true;
+						if (!isCurrentAttempt()) return;
 						onSessionLoad(
 							result.sessionId,
 							result.modes,
@@ -774,6 +794,8 @@ export function useSessionHistory(
 						cwd,
 						promptInjection,
 					);
+					agentSessionCommitted = true;
+					if (!isCurrentAttempt()) return;
 					onSessionLoad(
 						result.sessionId,
 						result.modes,
@@ -783,6 +805,7 @@ export function useSessionHistory(
 					// Resume doesn't return history, so restore from local storage
 					const localMessages =
 						await settingsAccess.loadSessionMessages(sessionId);
+					if (!isCurrentAttempt()) return;
 					if (localMessages && onMessagesRestore) {
 						onMessagesRestore(localMessages);
 					}
@@ -790,30 +813,49 @@ export function useSessionHistory(
 					throw new Error("Session restoration is not supported");
 				}
 
+				if (!isCurrentAttempt()) return;
 				onSuccess?.();
 			} catch (err) {
-				if (
-					isAuthenticationRequired(err, session.authMethods) &&
-					onAuthRequired
-				) {
-					onAuthRequired(err, () =>
-						restoreSessionRef.current(sessionId, cwd, onSuccess),
-					);
+				if (!isCurrentAttempt()) {
 					return;
 				}
-				const restoredPriorSession =
-					onSessionRollback?.(
-						sessionId,
-						previousSession,
-						loadGeneration,
-					) ?? false;
 				if (
-					restoredPriorSession &&
-					previousMessages &&
-					previousMessages.length > 0 &&
-					onMessagesRestore
+					isAuthenticationRequired(
+						err,
+						sessionRef.current.authMethods,
+					) &&
+					onAuthRequired
 				) {
-					onMessagesRestore(previousMessages);
+					onAuthRequired(err, () => {
+						if (
+							loadGeneration !== undefined &&
+							loadGeneration !== getSessionGeneration?.()
+						) {
+							return Promise.resolve();
+						}
+						return restoreSessionRef.current(
+							sessionId,
+							cwd,
+							onSuccess,
+						);
+					});
+					return;
+				}
+				if (!agentSessionCommitted) {
+					const restoredPriorSession =
+						onSessionRollback?.(
+							sessionId,
+							previousSession,
+							loadGeneration,
+						) ?? false;
+					if (
+						restoredPriorSession &&
+						previousMessages &&
+						previousMessages.length > 0 &&
+						onMessagesRestore
+					) {
+						onMessagesRestore(previousMessages);
+					}
 				}
 				const errorMessage = extractErrorMessage(err);
 				setError(`Failed to restore session: ${errorMessage}`);
@@ -836,7 +878,6 @@ export function useSessionHistory(
 			onIgnoreUpdates,
 			onClearMessages,
 			onAuthRequired,
-			session.authMethods,
 		],
 	);
 	restoreSessionRef.current = restoreSession;
@@ -855,12 +896,22 @@ export function useSessionHistory(
 			changePendingSessionSwitches(1);
 			setError(null);
 
+			const switchGen = ++switchGenerationRef.current;
+			const loadGeneration = getSessionGeneration?.();
+			const isCurrentAttempt = () =>
+				switchGen === switchGenerationRef.current &&
+				(loadGeneration === undefined ||
+					loadGeneration === getSessionGeneration?.());
+
 			try {
+				const promptInjection = await savedPromptInjection(sessionId);
+				if (!isCurrentAttempt()) return;
 				const result = await agentClient.forkSession(
 					sessionId,
 					cwd,
-					await savedPromptInjection(sessionId),
+					promptInjection,
 				);
+				if (!isCurrentAttempt()) return;
 
 				// Clear the prior session's transcript only once fork succeeds,
 				// so a failed or auth-gated fork leaves the active session's
@@ -878,6 +929,7 @@ export function useSessionHistory(
 				// Fork doesn't return history, so restore from original session's local storage
 				const localMessages =
 					await settingsAccess.loadSessionMessages(sessionId);
+				if (!isCurrentAttempt()) return;
 				if (localMessages && onMessagesRestore) {
 					onMessagesRestore(localMessages);
 				}
@@ -917,15 +969,34 @@ export function useSessionHistory(
 
 				// Invalidate cache since a new session was created
 				invalidateCache();
+				if (!isCurrentAttempt()) return;
 				onSuccess?.();
 			} catch (err) {
+				if (!isCurrentAttempt()) {
+					return;
+				}
 				if (
-					isAuthenticationRequired(err, session.authMethods) &&
+					isAuthenticationRequired(
+						err,
+						sessionRef.current.authMethods,
+					) &&
 					onAuthRequired
 				) {
 					onAuthRequired(
 						err,
-						() => forkSessionRef.current(sessionId, cwd, onSuccess),
+						() => {
+							if (
+								loadGeneration !== undefined &&
+								loadGeneration !== getSessionGeneration?.()
+							) {
+								return Promise.resolve();
+							}
+							return forkSessionRef.current(
+								sessionId,
+								cwd,
+								onSuccess,
+							);
+						},
 						{
 							preserveSession:
 								sessionRef.current.sessionId !== null,
@@ -944,6 +1015,7 @@ export function useSessionHistory(
 			agentClient,
 			changePendingSessionSwitches,
 			onSessionLoad,
+			getSessionGeneration,
 			settingsAccess,
 			savedPromptInjection,
 			promptInjectionToSave,
@@ -951,7 +1023,6 @@ export function useSessionHistory(
 			onClearMessages,
 			invalidateCache,
 			session.agentId,
-			session.authMethods,
 			sessions,
 			onAuthRequired,
 		],
