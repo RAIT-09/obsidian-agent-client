@@ -140,6 +140,26 @@ describe("session creation state transitions and authMethods preservation", () =
 				state: "ready",
 			}),
 		).toBe(newer);
+
+		// Does not overwrite a connection/process error or disconnect that arrived while loading
+		const errored: ChatSession = { ...optimistic, state: "error" };
+		expect(
+			rollbackSessionLoadState(errored, "session-b", {
+				sessionId: "session-a",
+				state: "ready",
+			}),
+		).toBe(errored);
+
+		const disconnected: ChatSession = {
+			...optimistic,
+			state: "disconnected",
+		};
+		expect(
+			rollbackSessionLoadState(disconnected, "session-b", {
+				sessionId: "session-a",
+				state: "ready",
+			}),
+		).toBe(disconnected);
 	});
 });
 

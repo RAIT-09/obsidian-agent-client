@@ -122,7 +122,11 @@ export function rollbackSessionLoadState(
 	attemptedSessionId: string,
 	previous: SessionLoadRollbackState,
 ): ChatSession {
-	if (prev.sessionId !== attemptedSessionId) {
+	if (
+		prev.sessionId !== attemptedSessionId ||
+		prev.state === "error" ||
+		prev.state === "disconnected"
+	) {
 		return prev;
 	}
 	return {

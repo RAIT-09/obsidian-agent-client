@@ -333,6 +333,7 @@ export const ChatPanel = React.memo(function ChatPanel({
 		agentCwd,
 		onSessionLoad: handleSessionLoad,
 		onSessionRollback: agent.rollbackSessionFromLoad,
+		getSessionGeneration: agent.getSessionGeneration,
 		onMessagesRestore: agent.setMessagesFromLocal,
 		onIgnoreUpdates: agent.setIgnoreUpdates,
 		onClearMessages: agent.clearMessages,

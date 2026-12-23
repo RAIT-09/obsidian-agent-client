@@ -102,11 +102,16 @@ export interface UseSessionHistoryOptions {
 	agentCwd: string;
 	/** Callback invoked when a session is loaded/resumed/forked */
 	onSessionLoad: SessionLoadCallback;
-	/** Roll back the optimistic UI session selection when load/resume fails */
+	/** Roll back the optimistic UI session selection when load/resume fails.
+	 * Returns true when a prior non-null session was restored.
+	 */
 	onSessionRollback?: (
 		attemptedSessionId: string,
 		previous: SessionLoadRollbackState,
-	) => void;
+		expectedGeneration?: number,
+	) => boolean;
+	/** Read the current session lifecycle generation (used to skip stale rollbacks) */
+	getSessionGeneration?: () => number;
 	/** Callback invoked when messages should be restored from local storage */
 	onMessagesRestore?: MessagesRestoreCallback;
 	/** Control whether useMessages ignores incoming updates (for history replay suppression) */
@@ -182,11 +187,13 @@ export interface UseSessionHistoryReturn {
 	 * @param sessionId - Session to restore
 	 * @param cwd - Working directory for the session
 	 * @param onSuccess - Optional callback invoked once restoration completes (including after auth retry)
+	 * @param previousMessages - Optional pre-clear transcript snapshot to restore if rollback keeps the prior session
 	 */
 	restoreSession: (
 		sessionId: string,
 		cwd: string,
 		onSuccess?: () => void,
+		previousMessages?: ChatMessage[],
 	) => Promise<void>;
 
 	/**
@@ -321,6 +328,7 @@ export function useSessionHistory(
 		agentCwd,
 		onSessionLoad,
 		onSessionRollback,
+		getSessionGeneration,
 		onMessagesRestore,
 		onIgnoreUpdates,
 		onClearMessages,
@@ -682,6 +690,7 @@ export function useSessionHistory(
 			sessionId: string,
 			cwd: string,
 			onSuccess?: () => void,
+			previousMessages?: ChatMessage[],
 		) => Promise<void>
 	>(async () => {});
 	const forkSessionRef = useRef<
@@ -701,10 +710,12 @@ export function useSessionHistory(
 			sessionId: string,
 			cwd: string,
 			onSuccess?: () => void,
+			previousMessages?: ChatMessage[],
 		): Promise<void> => {
 			changePendingSessionSwitches(1);
 			setError(null);
 
+			const loadGeneration = getSessionGeneration?.();
 			const previousSession: SessionLoadRollbackState = {
 				sessionId: sessionRef.current.sessionId,
 				state: sessionRef.current.state,
@@ -790,7 +801,20 @@ export function useSessionHistory(
 					);
 					return;
 				}
-				onSessionRollback?.(sessionId, previousSession);
+				const restoredPriorSession =
+					onSessionRollback?.(
+						sessionId,
+						previousSession,
+						loadGeneration,
+					) ?? false;
+				if (
+					restoredPriorSession &&
+					previousMessages &&
+					previousMessages.length > 0 &&
+					onMessagesRestore
+				) {
+					onMessagesRestore(previousMessages);
+				}
 				const errorMessage = extractErrorMessage(err);
 				setError(`Failed to restore session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
@@ -805,6 +829,7 @@ export function useSessionHistory(
 			capabilities.canResume,
 			onSessionLoad,
 			onSessionRollback,
+			getSessionGeneration,
 			settingsAccess,
 			savedPromptInjection,
 			onMessagesRestore,
@@ -836,6 +861,11 @@ export function useSessionHistory(
 					cwd,
 					await savedPromptInjection(sessionId),
 				);
+
+				// Clear the prior session's transcript only once fork succeeds,
+				// so a failed or auth-gated fork leaves the active session's
+				// transcript intact and avoids truncating saved history on disk.
+				onClearMessages?.();
 
 				// Update with new session ID and modes/models from result
 				// For fork, the new session ID is returned in result
@@ -918,6 +948,7 @@ export function useSessionHistory(
 			savedPromptInjection,
 			promptInjectionToSave,
 			onMessagesRestore,
+			onClearMessages,
 			invalidateCache,
 			session.agentId,
 			session.authMethods,

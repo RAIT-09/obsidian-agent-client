@@ -80,7 +80,9 @@ export interface UseAgentSessionReturn {
 	rollbackSessionFromLoad: (
 		attemptedSessionId: string,
 		previous: SessionLoadRollbackState,
-	) => void;
+		expectedGeneration?: number,
+	) => boolean;
+	getSessionGeneration: () => number;
 
 	// Authentication
 	authenticate: (methodId: string) => Promise<void>;
@@ -89,7 +91,11 @@ export interface UseAgentSessionReturn {
 		retry: () => Promise<void>,
 		options?: RequireAuthOptions,
 	) => void;
-	setAuthenticating: (isAuthenticating: boolean) => void;
+	setAuthenticating: (
+		isAuthenticating: boolean,
+		owner?: symbol,
+		expectedSessionId?: string,
+	) => void;
 	clearPendingAuth: () => void;
 
 	// Config
@@ -149,6 +155,12 @@ export function useAgentSession(
 	// Pending operation to retry automatically after interactive authenticate() succeeds
 	const pendingAuthRetryRef = useRef<(() => Promise<void>) | null>(null);
 	const isAuthenticatingRef = useRef(false);
+	// Tracks which prompt-level automatic auth currently owns the "authenticating"
+	// state so superseded sends cannot set or clear a newer operation's state.
+	const autoAuthOwnerRef = useRef<{
+		token: symbol;
+		generation: number;
+	} | null>(null);
 	const createSessionRef = useRef<
 		(overrideAgentId?: string, overrideCwd?: string) => Promise<void>
 	>(async () => {});
@@ -199,6 +211,7 @@ export function useAgentSession(
 					++createGenerationRef.current;
 					pendingAuthRetryRef.current = null;
 					isAuthenticatingRef.current = false;
+					autoAuthOwnerRef.current = null;
 					setIsAuthRequired(false);
 					setSession((prev) => ({ ...prev, state: "error" }));
 					setErrorInfo({
@@ -221,6 +234,7 @@ export function useAgentSession(
 			const generation = ++createGenerationRef.current;
 			pendingAuthRetryRef.current = null;
 			isAuthenticatingRef.current = false;
+			autoAuthOwnerRef.current = null;
 			setIsAuthRequired(false);
 
 			const effectiveCwd = overrideCwd || workingDirectory;
@@ -381,6 +395,7 @@ export function useAgentSession(
 		++createGenerationRef.current;
 		pendingAuthRetryRef.current = null;
 		isAuthenticatingRef.current = false;
+		autoAuthOwnerRef.current = null;
 		setIsAuthRequired(false);
 		const s = sessionRef.current;
 		if (s.sessionId) {
@@ -406,6 +421,7 @@ export function useAgentSession(
 		++createGenerationRef.current;
 		pendingAuthRetryRef.current = null;
 		isAuthenticatingRef.current = false;
+		autoAuthOwnerRef.current = null;
 		setIsAuthRequired(false);
 		const currentAgentId = sessionRef.current.agentId;
 		await agentClient.disconnect();
@@ -441,15 +457,57 @@ export function useAgentSession(
 		[setErrorInfo],
 	);
 
-	const setAuthenticating = useCallback((isAuthenticating: boolean) => {
-		setSession((prev) =>
-			isAuthenticating
-				? { ...prev, state: "authenticating" }
-				: prev.state === "authenticating"
+	const setAuthenticating = useCallback(
+		(
+			isAuthenticating: boolean,
+			owner?: symbol,
+			expectedSessionId?: string,
+		) => {
+			if (isAuthenticating) {
+				if (
+					isAuthenticatingRef.current ||
+					sessionRef.current.state !== "ready" ||
+					(expectedSessionId !== undefined &&
+						sessionRef.current.sessionId !== expectedSessionId)
+				) {
+					return;
+				}
+				if (owner) {
+					autoAuthOwnerRef.current = {
+						token: owner,
+						generation: createGenerationRef.current,
+					};
+				}
+				setSession((prev) =>
+					prev.state !== "ready" ||
+					(expectedSessionId !== undefined &&
+						prev.sessionId !== expectedSessionId)
+						? prev
+						: { ...prev, state: "authenticating" },
+				);
+				return;
+			}
+
+			if (owner) {
+				const active = autoAuthOwnerRef.current;
+				if (
+					!active ||
+					active.token !== owner ||
+					active.generation !== createGenerationRef.current
+				) {
+					return;
+				}
+				autoAuthOwnerRef.current = null;
+			}
+
+			setSession((prev) =>
+				prev.state === "authenticating"
 					? { ...prev, state: prev.sessionId ? "ready" : "error" }
 					: prev,
-		);
-	}, []);
+			);
+		},
+		[],
+	);
 
 	const clearPendingAuth = useCallback(() => {
 		pendingAuthRetryRef.current = null;
@@ -463,6 +521,7 @@ export function useAgentSession(
 			}
 			const authGeneration = createGenerationRef.current;
 			isAuthenticatingRef.current = true;
+			autoAuthOwnerRef.current = null;
 
 			await runAuthenticateFlow(methodId, {
 				authenticate: (id) => agentClient.authenticate(id),
@@ -563,6 +622,7 @@ export function useAgentSession(
 				finalModes = restored.modes;
 			}
 
+			autoAuthOwnerRef.current = null;
 			setIsAuthRequired(false);
 			setSession((prev) => ({
 				...prev,
@@ -585,10 +645,31 @@ export function useAgentSession(
 		[agentClient, settingsAccess],
 	);
 
+	const getSessionGeneration = useCallback(
+		() => createGenerationRef.current,
+		[],
+	);
+
 	const rollbackSessionFromLoad = useCallback(
-		(attemptedSessionId: string, previous: SessionLoadRollbackState) => {
+		(
+			attemptedSessionId: string,
+			previous: SessionLoadRollbackState,
+			expectedGeneration?: number,
+		): boolean => {
+			if (
+				expectedGeneration !== undefined &&
+				expectedGeneration !== createGenerationRef.current
+			) {
+				return false;
+			}
+			const current = sessionRef.current;
 			setSession((prev) =>
 				rollbackSessionLoadState(prev, attemptedSessionId, previous),
+			);
+			return (
+				previous.sessionId !== null &&
+				(current.sessionId === attemptedSessionId ||
+					current.sessionId === previous.sessionId)
 			);
 		},
 		[],
@@ -738,6 +819,7 @@ export function useAgentSession(
 		getAvailableAgents,
 		updateSessionFromLoad,
 		rollbackSessionFromLoad,
+		getSessionGeneration,
 		authenticate,
 		requireAuth,
 		setAuthenticating,

@@ -115,7 +115,11 @@ export function useAgentMessages(
 		retry: () => Promise<void>,
 		options?: RequireAuthOptions,
 	) => void,
-	onAuthenticatingChange?: (isAuthenticating: boolean) => void,
+	onAuthenticatingChange?: (
+		isAuthenticating: boolean,
+		owner?: symbol,
+		expectedSessionId?: string,
+	) => void,
 	onClearPendingAuth?: () => void,
 ): UseAgentMessagesReturn {
 	// ============================================================
@@ -141,6 +145,17 @@ export function useAgentMessages(
 	// Track the current send promise so a new sendMessage() can wait for
 	// the previous one to settle before starting (avoids interleaved sends).
 	const sendPromiseRef = useRef<Promise<void> | null>(null);
+
+	// Ownership token for the send that currently holds automatic-auth progress.
+	const activeAutoAuthOwnerRef = useRef<symbol | null>(null);
+
+	const releaseActiveAutoAuth = useCallback(() => {
+		const activeOwner = activeAutoAuthOwnerRef.current;
+		if (activeOwner) {
+			activeAutoAuthOwnerRef.current = null;
+			onAuthenticatingChange?.(false, activeOwner);
+		}
+	}, [onAuthenticatingChange]);
 
 	// ============================================================
 	// Streaming Update Batching
@@ -182,10 +197,11 @@ export function useAgentMessages(
 	// Clean up on unmount
 	useEffect(() => {
 		return () => {
+			releaseActiveAutoAuth();
 			batcher.discard();
 			toolCallIndexRef.current.clear();
 		};
-	}, [batcher]);
+	}, [batcher, releaseActiveAutoAuth]);
 
 	// ============================================================
 	// Message Operations
@@ -232,17 +248,19 @@ export function useAgentMessages(
 			});
 		}
 
+		releaseActiveAutoAuth();
 		setIsSending(false);
-	}, [batcher]);
+	}, [batcher, releaseActiveAutoAuth]);
 
 	const clearMessages = useCallback((): void => {
 		++generationRef.current;
+		releaseActiveAutoAuth();
 		setMessages([]);
 		toolCallIndexRef.current.clear();
 		setLastUserMessage(null);
 		setIsSending(false);
 		setErrorInfo(null);
-	}, [setErrorInfo]);
+	}, [setErrorInfo, releaseActiveAutoAuth]);
 
 	const setInitialMessages = useCallback(
 		(
@@ -311,6 +329,7 @@ export function useAgentMessages(
 
 			const currentSessionId = session.sessionId;
 			const generation = ++generationRef.current;
+			releaseActiveAutoAuth();
 			onClearPendingAuth?.();
 			const settings = settingsAccess.getSnapshot();
 
@@ -442,6 +461,23 @@ export function useAgentMessages(
 				}
 			};
 
+			const authOwner = Symbol("prompt-auth");
+			let ownsAuthIndicator = false;
+			const handleAuthenticatingChange = (isAuthenticating: boolean) => {
+				if (isAuthenticating) {
+					if (generationRef.current !== generation) return;
+					ownsAuthIndicator = true;
+					activeAutoAuthOwnerRef.current = authOwner;
+					onAuthenticatingChange?.(true, authOwner, currentSessionId);
+				} else if (ownsAuthIndicator) {
+					ownsAuthIndicator = false;
+					if (activeAutoAuthOwnerRef.current === authOwner) {
+						activeAutoAuthOwnerRef.current = null;
+					}
+					onAuthenticatingChange?.(false, authOwner);
+				}
+			};
+
 			const sendPromise = (async () => {
 				try {
 					const result = await sendPreparedPrompt(
@@ -450,7 +486,7 @@ export function useAgentMessages(
 							agentContent: prepared.agentContent,
 							displayContent: prepared.displayContent,
 							authMethods: session.authMethods,
-							onAuthenticatingChange,
+							onAuthenticatingChange: handleAuthenticatingChange,
 						},
 						agentClient,
 					);
@@ -528,6 +564,7 @@ export function useAgentMessages(
 			setErrorInfo,
 			onAuthRequired,
 			onAuthenticatingChange,
+			releaseActiveAutoAuth,
 			onClearPendingAuth,
 			batcher,
 		],

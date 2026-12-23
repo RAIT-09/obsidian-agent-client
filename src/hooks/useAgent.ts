@@ -80,7 +80,9 @@ export interface UseAgentReturn {
 	rollbackSessionFromLoad: (
 		attemptedSessionId: string,
 		previous: SessionLoadRollbackState,
-	) => void;
+		expectedGeneration?: number,
+	) => boolean;
+	getSessionGeneration: () => number;
 
 	// Authentication
 	authenticate: (methodId: string) => Promise<void>;
@@ -220,6 +222,7 @@ export function useAgent(
 			getAvailableAgents: agentSession.getAvailableAgents,
 			updateSessionFromLoad: agentSession.updateSessionFromLoad,
 			rollbackSessionFromLoad: agentSession.rollbackSessionFromLoad,
+			getSessionGeneration: agentSession.getSessionGeneration,
 
 			// Authentication
 			authenticate: agentSession.authenticate,
@@ -260,6 +263,7 @@ export function useAgent(
 			agentSession.getAvailableAgents,
 			agentSession.updateSessionFromLoad,
 			agentSession.rollbackSessionFromLoad,
+			agentSession.getSessionGeneration,
 			agentSession.authenticate,
 			agentSession.requireAuth,
 			agentSession.setMode,
