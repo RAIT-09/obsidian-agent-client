@@ -20,11 +20,16 @@ import type { AcpClient } from "../acp/acp-client";
 import type { IVaultAccess, NoteMetadata } from "../services/vault-service";
 import type { IWikilinkResolver } from "../utils/wikilink-resolver";
 import type { ISettingsAccess } from "../services/settings-service";
-import type { ErrorInfo } from "../types/errors";
+import { AcpErrorCode, type ErrorInfo } from "../types/errors";
 import type { IMentionService } from "../utils/mention-parser";
 import { preparePrompt, sendPreparedPrompt } from "../services/message-sender";
-import { extractErrorMessage } from "../utils/error-utils";
+import {
+	extractErrorCode,
+	extractErrorMessage,
+	toAcpError,
+} from "../utils/error-utils";
 import { promptInjectionForPrompts } from "../utils/prompt-injection";
+import type { RequireAuthOptions } from "./useAgentSession";
 import { Platform } from "obsidian";
 import { UpdateBatcher } from "../services/update-batcher";
 import {
@@ -105,6 +110,13 @@ export function useAgentMessages(
 	vaultAccess: IVaultAccess & IMentionService & IWikilinkResolver,
 	session: ChatSession,
 	setErrorInfo: (error: ErrorInfo | null) => void,
+	onAuthRequired?: (
+		error: unknown,
+		retry: () => Promise<void>,
+		options?: RequireAuthOptions,
+	) => void,
+	onAuthenticatingChange?: (isAuthenticating: boolean) => void,
+	onClearPendingAuth?: () => void,
 ): UseAgentMessagesReturn {
 	// ============================================================
 	// Message State
@@ -224,6 +236,7 @@ export function useAgentMessages(
 	}, [batcher]);
 
 	const clearMessages = useCallback((): void => {
+		++generationRef.current;
 		setMessages([]);
 		toolCallIndexRef.current.clear();
 		setLastUserMessage(null);
@@ -289,11 +302,16 @@ export function useAgentMessages(
 			// Wait for any in-flight send to settle (e.g. after cancel/stop)
 			// before starting a new one to avoid interleaved state updates.
 			if (sendPromiseRef.current) {
-				try { await sendPromiseRef.current; } catch { /* ignore */ }
+				try {
+					await sendPromiseRef.current;
+				} catch {
+					/* ignore */
+				}
 			}
 
 			const currentSessionId = session.sessionId;
 			const generation = ++generationRef.current;
+			onClearPendingAuth?.();
 			const settings = settingsAccess.getSnapshot();
 
 			const prepared = await preparePrompt(
@@ -370,6 +388,55 @@ export function useAgentMessages(
 			setIsSending(true);
 			setLastUserMessage(content);
 
+			const retryPrompt = async (): Promise<void> => {
+				if (generationRef.current !== generation) return;
+				setIsSending(true);
+				const retryPromise = (async () => {
+					try {
+						await agentClient.sendPrompt(
+							currentSessionId,
+							prepared.agentContent,
+						);
+						if (generationRef.current !== generation) return;
+						batcher.flush();
+						setIsSending(false);
+						setLastUserMessage(null);
+					} catch (retryError) {
+						if (generationRef.current !== generation) return;
+						batcher.flush();
+						setIsSending(false);
+						const retryAcpError = toAcpError(
+							retryError,
+							currentSessionId,
+						);
+						if (
+							extractErrorCode(retryError) ===
+								AcpErrorCode.AUTHENTICATION_REQUIRED &&
+							session.authMethods.length > 0 &&
+							onAuthRequired
+						) {
+							onAuthRequired(retryAcpError, retryPrompt, {
+								preserveSession: true,
+							});
+						} else {
+							setErrorInfo({
+								title: retryAcpError.title,
+								message: retryAcpError.message,
+								suggestion: retryAcpError.suggestion,
+							});
+						}
+					}
+				})();
+				sendPromiseRef.current = retryPromise;
+				try {
+					await retryPromise;
+				} catch {
+					// Error already handled inside retryPromise
+				} finally {
+					sendPromiseRef.current = null;
+				}
+			};
+
 			const sendPromise = (async () => {
 				try {
 					const result = await sendPreparedPrompt(
@@ -378,6 +445,7 @@ export function useAgentMessages(
 							agentContent: prepared.agentContent,
 							displayContent: prepared.displayContent,
 							authMethods: session.authMethods,
+							onAuthenticatingChange,
 						},
 						agentClient,
 					);
@@ -392,6 +460,21 @@ export function useAgentMessages(
 					if (result.success) {
 						setIsSending(false);
 						setLastUserMessage(null);
+					} else if (
+						result.requiresAuth &&
+						session.authMethods.length > 0 &&
+						onAuthRequired
+					) {
+						setIsSending(false);
+						onAuthRequired(
+							result.error ??
+								new Error("Authentication required"),
+							retryPrompt,
+							{
+								preserveSession: true,
+								authFailed: result.authFailed,
+							},
+						);
 					} else {
 						setIsSending(false);
 						setErrorInfo(
@@ -400,6 +483,7 @@ export function useAgentMessages(
 										title: result.error.title,
 										message: result.error.message,
 										suggestion: result.error.suggestion,
+										requiresAuth: result.requiresAuth,
 									}
 								: {
 										title: "Send Message Failed",
@@ -437,6 +521,9 @@ export function useAgentMessages(
 			shouldConvertToWsl,
 			addMessage,
 			setErrorInfo,
+			onAuthRequired,
+			onAuthenticatingChange,
+			onClearPendingAuth,
 			batcher,
 		],
 	);

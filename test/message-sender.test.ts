@@ -1,9 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
 	preparePrompt,
 	promptInjectionPending,
+	sendPreparedPrompt,
 	type PreparePromptInput,
 } from "../src/services/message-sender";
+import type { AcpClient } from "../src/acp/acp-client";
+import type { AuthenticationMethod } from "../src/types/session";
 import type { IVaultAccess } from "../src/services/vault-service";
 import type { IMentionService } from "../src/utils/mention-parser";
 import type { ChatMessage } from "../src/types/chat";
@@ -125,5 +128,104 @@ describe("promptInjectionPending", () => {
 				},
 			]),
 		).toBe(false);
+	});
+});
+
+describe("sendPreparedPrompt authentication handling", () => {
+	const githubMethod: AuthenticationMethod = {
+		id: "github_oauth",
+		name: "Sign in with GitHub",
+		description: null,
+	};
+	const patMethod: AuthenticationMethod = {
+		id: "pat",
+		name: "Personal access token",
+		description: null,
+	};
+	const content = [{ type: "text" as const, text: "hello" }];
+	const authRequiredError = Object.assign(
+		new Error("Authentication required"),
+		{ code: -32000 },
+	);
+
+	it("authenticates and retries automatically when a single authMethod is advertised", async () => {
+		const authStates: boolean[] = [];
+		const sendPrompt = vi
+			.fn()
+			.mockRejectedValueOnce(authRequiredError)
+			.mockResolvedValueOnce(undefined);
+		const authenticate = vi.fn().mockResolvedValue(undefined);
+		const client = { sendPrompt, authenticate } as unknown as AcpClient;
+
+		const result = await sendPreparedPrompt(
+			{
+				sessionId: "s1",
+				agentContent: content,
+				displayContent: content,
+				authMethods: [githubMethod],
+				onAuthenticatingChange: (v) => authStates.push(v),
+			},
+			client,
+		);
+
+		expect(result.success).toBe(true);
+		expect(result.retriedSuccessfully).toBe(true);
+		expect(authenticate).toHaveBeenCalledWith("github_oauth");
+		expect(sendPrompt).toHaveBeenCalledTimes(2);
+		expect(authStates).toEqual([true, false]);
+	});
+
+	it("preserves authenticate() error details and keeps requiresAuth on failure", async () => {
+		const authStates: boolean[] = [];
+		const envConflict = Object.assign(
+			new Error("AuthEnvVarConflict: GITHUB_TOKEN is set"),
+			{ code: -32603 },
+		);
+		const client = {
+			sendPrompt: vi.fn().mockRejectedValue(authRequiredError),
+			authenticate: vi.fn().mockRejectedValue(envConflict),
+		} as unknown as AcpClient;
+
+		const result = await sendPreparedPrompt(
+			{
+				sessionId: "s1",
+				agentContent: content,
+				displayContent: content,
+				authMethods: [githubMethod],
+				onAuthenticatingChange: (v) => authStates.push(v),
+			},
+			client,
+		);
+
+		expect(result.success).toBe(false);
+		expect(result.requiresAuth).toBe(true);
+		expect(result.authFailed).toBe(true);
+		expect(result.error?.message).toBe(
+			"AuthEnvVarConflict: GITHUB_TOKEN is set",
+		);
+		expect(authStates).toEqual([true, false]);
+	});
+
+	it("returns requiresAuth without auto-authenticating when multiple authMethods exist", async () => {
+		const authenticate = vi.fn();
+		const client = {
+			sendPrompt: vi.fn().mockRejectedValue(authRequiredError),
+			authenticate,
+		} as unknown as AcpClient;
+
+		const result = await sendPreparedPrompt(
+			{
+				sessionId: "s1",
+				agentContent: content,
+				displayContent: content,
+				authMethods: [githubMethod, patMethod],
+			},
+			client,
+		);
+
+		expect(result.success).toBe(false);
+		expect(result.requiresAuth).toBe(true);
+		expect(result.authFailed).toBeUndefined();
+		expect(authenticate).not.toHaveBeenCalled();
 	});
 });

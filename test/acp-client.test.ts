@@ -194,3 +194,78 @@ describe("AcpClient systemPrompt", () => {
 		]);
 	});
 });
+
+describe("AcpClient authenticate and auth errors", () => {
+	function clientWithRequestHandler(
+		handler: (
+			method: string,
+			params: Record<string, unknown>,
+		) => Promise<unknown>,
+	) {
+		const settings = {
+			promptInjection: allOn,
+			windowsWslMode: false,
+			autoAllowPermissions: false,
+		};
+		const client = new AcpClient({
+			settings,
+		} as unknown as AgentClientPlugin);
+		Object.assign(client, {
+			connection: { agent: { request: handler } },
+			isInitializedFlag: true,
+			currentAgentId: "copilot",
+		});
+		return client;
+	}
+
+	it("sends the selected methodId and resolves on success", async () => {
+		const calls: Array<{
+			method: string;
+			params: Record<string, unknown>;
+		}> = [];
+		const client = clientWithRequestHandler(async (method, params) => {
+			calls.push({ method, params });
+			return {};
+		});
+
+		await expect(
+			client.authenticate("github_oauth"),
+		).resolves.toBeUndefined();
+		expect(calls).toEqual([
+			{ method: "authenticate", params: { methodId: "github_oauth" } },
+		]);
+	});
+
+	it("rethrows ACP error details from authenticate instead of swallowing them", async () => {
+		const conflictError = Object.assign(
+			new Error("AuthEnvVarConflict: GITHUB_TOKEN is set"),
+			{ code: -32603 },
+		);
+		const client = clientWithRequestHandler(async () => {
+			throw conflictError;
+		});
+
+		await expect(client.authenticate("github_oauth")).rejects.toBe(
+			conflictError,
+		);
+	});
+
+	it("restores previous currentSessionId if session/load fails with -32000", async () => {
+		const authError = Object.assign(new Error("Authentication required"), {
+			code: -32000,
+		});
+		const client = clientWithRequestHandler(async (method) => {
+			if (method === "session/new") return { sessionId: "existing" };
+			throw authError;
+		});
+
+		await client.newSession("/vault");
+		await expect(client.loadSession("other", "/vault")).rejects.toBe(
+			authError,
+		);
+		expect(
+			(client as unknown as { currentSessionId: string | null })
+				.currentSessionId,
+		).toBe("existing");
+	});
+});

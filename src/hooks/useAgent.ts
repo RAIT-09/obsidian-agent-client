@@ -15,11 +15,12 @@ import type { ISettingsAccess } from "../services/settings-service";
 import type { ErrorInfo } from "../types/errors";
 import type { IMentionService } from "../utils/mention-parser";
 import type { IWikilinkResolver } from "../utils/wikilink-resolver";
-import { useAgentSession } from "./useAgentSession";
+import { useAgentSession, type RequireAuthOptions } from "./useAgentSession";
 import { useAgentMessages, type SendMessageOptions } from "./useAgentMessages";
 
 // Re-export types that ChatPanel uses
 export type { SendMessageOptions } from "./useAgentMessages";
+export type { RequireAuthOptions } from "./useAgentSession";
 export type { AgentDisplayInfo } from "../services/session-helpers";
 
 // ============================================================================
@@ -41,6 +42,7 @@ export interface UseAgentReturn {
 	// Session state
 	session: ChatSession;
 	isReady: boolean;
+	isAuthRequired: boolean;
 
 	// Message state
 	messages: ChatMessage[];
@@ -68,6 +70,14 @@ export interface UseAgentReturn {
 		modes?: SessionModeState,
 		configOptions?: SessionConfigOption[],
 	) => Promise<void>;
+
+	// Authentication
+	authenticate: (methodId: string) => Promise<void>;
+	requireAuth: (
+		error: unknown,
+		retry: () => Promise<void>,
+		options?: RequireAuthOptions,
+	) => void;
 
 	// Config
 	setMode: (modeId: string) => Promise<void>;
@@ -139,6 +149,9 @@ export function useAgent(
 		vaultAccess,
 		agentSession.session,
 		setErrorInfo,
+		agentSession.requireAuth,
+		agentSession.setAuthenticating,
+		agentSession.clearPendingAuth,
 	);
 
 	// ============================================================
@@ -177,6 +190,7 @@ export function useAgent(
 			// Session state
 			session: agentSession.session,
 			isReady: agentSession.isReady,
+			isAuthRequired: agentSession.isAuthRequired,
 
 			// Message state
 			messages: agentMessages.messages,
@@ -194,6 +208,10 @@ export function useAgent(
 			cancelOperation,
 			getAvailableAgents: agentSession.getAvailableAgents,
 			updateSessionFromLoad: agentSession.updateSessionFromLoad,
+
+			// Authentication
+			authenticate: agentSession.authenticate,
+			requireAuth: agentSession.requireAuth,
 
 			// Config
 			setMode: agentSession.setMode,
@@ -217,6 +235,7 @@ export function useAgent(
 		[
 			agentSession.session,
 			agentSession.isReady,
+			agentSession.isAuthRequired,
 			agentMessages.messages,
 			agentMessages.isSending,
 			agentMessages.lastUserMessage,
@@ -228,6 +247,8 @@ export function useAgent(
 			cancelOperation,
 			agentSession.getAvailableAgents,
 			agentSession.updateSessionFromLoad,
+			agentSession.authenticate,
+			agentSession.requireAuth,
 			agentSession.setMode,
 			agentSession.setConfigOption,
 			agentMessages.sendMessage,

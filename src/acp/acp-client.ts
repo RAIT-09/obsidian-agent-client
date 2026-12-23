@@ -626,17 +626,18 @@ export class AcpClient {
 
 	/**
 	 * Authenticate with the agent using a specific method.
+	 * Resolves on success; throws the underlying ACP error on failure so
+	 * callers can surface actionable diagnostics.
 	 */
-	async authenticate(methodId: string): Promise<boolean> {
+	async authenticate(methodId: string): Promise<void> {
 		const connection = this.requireConnection();
 
 		try {
 			await connection.agent.request("authenticate", { methodId });
 			this.logger.log("[AcpClient] ✅ authenticate ok:", methodId);
-			return true;
 		} catch (error: unknown) {
 			this.logger.error("[AcpClient] Authentication Error:", error);
-			return false;
+			throw error;
 		}
 	}
 
@@ -1117,6 +1118,7 @@ export class AcpClient {
 		);
 
 		// Set sessionId before await so replay updates pass the sessionId filter
+		const previousSessionId = this.currentSessionId;
 		this.currentSessionId = sessionId;
 
 		try {
@@ -1138,6 +1140,9 @@ export class AcpClient {
 			this.currentSessionId = result.sessionId;
 			return result;
 		} catch (error) {
+			if (this.currentSessionId === sessionId) {
+				this.currentSessionId = previousSessionId;
+			}
 			this.logger.error("[AcpClient] Load Session Error:", error);
 			throw error;
 		}
@@ -1166,6 +1171,7 @@ export class AcpClient {
 		);
 
 		// Set sessionId before await so any updates pass the sessionId filter
+		const previousSessionId = this.currentSessionId;
 		this.currentSessionId = sessionId;
 
 		try {
@@ -1187,6 +1193,9 @@ export class AcpClient {
 			this.currentSessionId = result.sessionId;
 			return result;
 		} catch (error) {
+			if (this.currentSessionId === sessionId) {
+				this.currentSessionId = previousSessionId;
+			}
 			this.logger.error("[AcpClient] Resume Session Error:", error);
 			throw error;
 		}

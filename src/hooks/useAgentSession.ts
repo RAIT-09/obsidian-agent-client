@@ -16,8 +16,8 @@ import type {
 } from "../types/session";
 import type { AcpClient } from "../acp/acp-client";
 import type { ISettingsAccess } from "../services/settings-service";
-import type { ErrorInfo } from "../types/errors";
-import { extractErrorMessage } from "../utils/error-utils";
+import { AcpErrorCode, type ErrorInfo } from "../types/errors";
+import { extractErrorCode, extractErrorMessage } from "../utils/error-utils";
 import { getLogger } from "../utils/logger";
 import {
 	type AgentDisplayInfo,
@@ -29,19 +29,34 @@ import {
 	createInitialSession,
 } from "../services/session-helpers";
 import {
+	applyInitializeResult,
 	applyLegacyValue,
+	beginSessionCreation,
+	buildAuthFailedErrorInfo,
+	buildAuthRequiredErrorInfo,
+	completeSessionCreation,
+	isAuthenticationRequired,
 	tryRestoreConfigOption,
 	restoreSavedConfigOptions,
 	restoreLegacyConfig,
+	runAuthenticateFlow,
 } from "../services/session-state";
 
 // ============================================================================
 // Types
 // ============================================================================
 
+export interface RequireAuthOptions {
+	/** Preserve current sessionId and "ready" state (e.g. prompt-time -32000). */
+	preserveSession?: boolean;
+	/** Show "Authentication failed" title (e.g. automatic authenticate() failed). */
+	authFailed?: boolean;
+}
+
 export interface UseAgentSessionReturn {
 	session: ChatSession;
 	isReady: boolean;
+	isAuthRequired: boolean;
 
 	// Session lifecycle
 	createSession: (
@@ -61,6 +76,16 @@ export interface UseAgentSessionReturn {
 		modes?: SessionModeState,
 		configOptions?: SessionConfigOption[],
 	) => Promise<void>;
+
+	// Authentication
+	authenticate: (methodId: string) => Promise<void>;
+	requireAuth: (
+		error: unknown,
+		retry: () => Promise<void>,
+		options?: RequireAuthOptions,
+	) => void;
+	setAuthenticating: (isAuthenticating: boolean) => void;
+	clearPendingAuth: () => void;
 
 	// Config
 	setMode: (modeId: string) => Promise<void>;
@@ -100,6 +125,7 @@ export function useAgentSession(
 			workingDirectory,
 		),
 	);
+	const [isAuthRequired, setIsAuthRequired] = useState(false);
 
 	const isReady = session.state === "ready";
 
@@ -114,6 +140,13 @@ export function useAgentSession(
 	// process is killed by the newer initialize) lands AFTER the newer run
 	// cleared errorInfo, leaving a stale error banner over a working session.
 	const createGenerationRef = useRef(0);
+
+	// Pending operation to retry automatically after interactive authenticate() succeeds
+	const pendingAuthRetryRef = useRef<(() => Promise<void>) | null>(null);
+	const isAuthenticatingRef = useRef(false);
+	const createSessionRef = useRef<
+		(overrideAgentId?: string, overrideCwd?: string) => Promise<void>
+	>(async () => {});
 
 	// ============================================================
 	// Session Update Handler (session-level only)
@@ -158,6 +191,10 @@ export function useAgentSession(
 					}));
 					break;
 				case "process_error":
+					++createGenerationRef.current;
+					pendingAuthRetryRef.current = null;
+					isAuthenticatingRef.current = false;
+					setIsAuthRequired(false);
 					setSession((prev) => ({ ...prev, state: "error" }));
 					setErrorInfo({
 						title: update.error.title || "Agent Error",
@@ -177,28 +214,25 @@ export function useAgentSession(
 	const createSession = useCallback(
 		async (overrideAgentId?: string, overrideCwd?: string) => {
 			const generation = ++createGenerationRef.current;
+			pendingAuthRetryRef.current = null;
+			isAuthenticatingRef.current = false;
+			setIsAuthRequired(false);
+
 			const effectiveCwd = overrideCwd || workingDirectory;
 			const settings = settingsAccess.getSnapshot();
 			const agentId = overrideAgentId || getDefaultAgentId(settings);
 			const currentAgent = getCurrentAgent(settings, agentId);
+			const isReusingConnection =
+				agentClient.isInitialized() &&
+				agentClient.getCurrentAgentId() === agentId;
+			let effectiveAuthMethods =
+				isReusingConnection && sessionRef.current.agentId === agentId
+					? sessionRef.current.authMethods
+					: [];
 
-			setSession((prev) => ({
-				...prev,
-				sessionId: null,
-				state: "initializing",
-				agentId: agentId,
-				agentDisplayName: currentAgent.displayName,
-				authMethods: [],
-				availableCommands: undefined,
-				modes: undefined,
-				configOptions: undefined,
-				usage: undefined,
-				promptCapabilities: prev.promptCapabilities,
-				agentCapabilities: prev.agentCapabilities,
-				agentInfo: prev.agentInfo,
-				createdAt: new Date(),
-				lastActivityAt: new Date(),
-			}));
+			setSession((prev) =>
+				beginSessionCreation(prev, agentId, currentAgent.displayName),
+			);
 			setErrorInfo(null);
 
 			try {
@@ -221,11 +255,20 @@ export function useAgentSession(
 					effectiveCwd,
 				);
 
-				const initResult =
-					!agentClient.isInitialized() ||
-					agentClient.getCurrentAgentId() !== agentId
-						? await agentClient.initialize(agentConfig)
-						: null;
+				const initResult = !isReusingConnection
+					? await agentClient.initialize(agentConfig)
+					: null;
+
+				if (generation !== createGenerationRef.current) {
+					return;
+				}
+
+				if (initResult) {
+					effectiveAuthMethods = initResult.authMethods;
+					setSession((prev) =>
+						applyInitializeResult(prev, initResult),
+					);
+				}
 
 				const sessionResult =
 					await agentClient.newSession(effectiveCwd);
@@ -276,29 +319,40 @@ export function useAgentSession(
 				if (generation !== createGenerationRef.current) {
 					return;
 				}
-				setSession((prev) => ({
-					...prev,
-					sessionId: sessionResult.sessionId,
-					state: "ready",
-					authMethods: initResult?.authMethods ?? [],
-					modes: finalModes,
-					configOptions: finalConfigOptions,
-					promptCapabilities: initResult
-						? initResult.promptCapabilities
-						: prev.promptCapabilities,
-					agentCapabilities: initResult
-						? initResult.agentCapabilities
-						: prev.agentCapabilities,
-					agentInfo: initResult
-						? initResult.agentInfo
-						: prev.agentInfo,
-					lastActivityAt: new Date(),
-				}));
+				setSession((prev) =>
+					completeSessionCreation(
+						prev,
+						sessionResult.sessionId,
+						finalModes,
+						finalConfigOptions,
+						initResult,
+					),
+				);
 			} catch (error) {
 				if (generation !== createGenerationRef.current) {
 					return;
 				}
-				setSession((prev) => ({ ...prev, state: "error" }));
+				setSession((prev) => ({
+					...prev,
+					authMethods: effectiveAuthMethods,
+					state: "error",
+				}));
+				if (isAuthenticationRequired(error, effectiveAuthMethods)) {
+					pendingAuthRetryRef.current = () =>
+						createSessionRef.current(agentId, effectiveCwd);
+					setIsAuthRequired(true);
+					setErrorInfo(
+						buildAuthRequiredErrorInfo(error, effectiveAuthMethods),
+					);
+					return;
+				}
+				if (
+					extractErrorCode(error) ===
+					AcpErrorCode.AUTHENTICATION_REQUIRED
+				) {
+					setErrorInfo(buildAuthRequiredErrorInfo(error, []));
+					return;
+				}
 				setErrorInfo({
 					title: "Session Creation Failed",
 					message: `Failed to create new session: ${extractErrorMessage(error)}`,
@@ -309,6 +363,7 @@ export function useAgentSession(
 		},
 		[agentClient, settingsAccess, workingDirectory, setErrorInfo],
 	);
+	createSessionRef.current = createSession;
 
 	const restartSession = useCallback(
 		async (newAgentId?: string, overrideCwd?: string) => {
@@ -318,6 +373,10 @@ export function useAgentSession(
 	);
 
 	const closeSession = useCallback(async () => {
+		++createGenerationRef.current;
+		pendingAuthRetryRef.current = null;
+		isAuthenticatingRef.current = false;
+		setIsAuthRequired(false);
 		const s = sessionRef.current;
 		if (s.sessionId) {
 			try {
@@ -339,10 +398,99 @@ export function useAgentSession(
 	}, [agentClient]);
 
 	const forceRestartAgent = useCallback(async () => {
+		++createGenerationRef.current;
+		pendingAuthRetryRef.current = null;
+		isAuthenticatingRef.current = false;
+		setIsAuthRequired(false);
 		const currentAgentId = sessionRef.current.agentId;
 		await agentClient.disconnect();
 		await createSession(currentAgentId);
 	}, [agentClient, createSession]);
+
+	// ============================================================
+	// Authentication
+	// ============================================================
+
+	const requireAuth = useCallback(
+		(
+			error: unknown,
+			retry: () => Promise<void>,
+			options?: RequireAuthOptions,
+		) => {
+			const authMethods = sessionRef.current.authMethods;
+			pendingAuthRetryRef.current = retry;
+			setIsAuthRequired(authMethods.length > 0);
+			if (!options?.preserveSession) {
+				setSession((prev) => ({
+					...prev,
+					sessionId: null,
+					state: "error",
+				}));
+			}
+			setErrorInfo(
+				options?.authFailed
+					? buildAuthFailedErrorInfo(error, authMethods)
+					: buildAuthRequiredErrorInfo(error, authMethods),
+			);
+		},
+		[setErrorInfo],
+	);
+
+	const setAuthenticating = useCallback((isAuthenticating: boolean) => {
+		setSession((prev) =>
+			isAuthenticating
+				? { ...prev, state: "authenticating" }
+				: prev.state === "authenticating"
+					? { ...prev, state: prev.sessionId ? "ready" : "error" }
+					: prev,
+		);
+	}, []);
+
+	const clearPendingAuth = useCallback(() => {
+		pendingAuthRetryRef.current = null;
+		setIsAuthRequired(false);
+	}, []);
+
+	const authenticate = useCallback(
+		async (methodId: string): Promise<void> => {
+			if (isAuthenticatingRef.current) {
+				return;
+			}
+			const authGeneration = createGenerationRef.current;
+			isAuthenticatingRef.current = true;
+
+			await runAuthenticateFlow(methodId, {
+				authenticate: (id) => agentClient.authenticate(id),
+				isCurrent: () => authGeneration === createGenerationRef.current,
+				getSessionSnapshot: () => ({
+					sessionId: sessionRef.current.sessionId,
+					state: sessionRef.current.state,
+					authMethods: sessionRef.current.authMethods,
+				}),
+				onStateChange: (state) => {
+					setSession((prev) => ({ ...prev, state }));
+				},
+				onErrorChange: setErrorInfo,
+				onAuthRequiredChange: setIsAuthRequired,
+				onAuthenticateSettled: () => {
+					isAuthenticatingRef.current = false;
+				},
+				consumeRetry: () => {
+					const retry = pendingAuthRetryRef.current;
+					pendingAuthRetryRef.current = null;
+					return retry;
+				},
+				fallbackCreateSession: () => {
+					const s = sessionRef.current;
+					return createSessionRef.current(
+						s.agentId,
+						s.workingDirectory,
+					);
+				},
+			});
+		},
+		[agentClient, setErrorInfo],
+	);
 
 	const cancelOperation = useCallback(async () => {
 		const s = sessionRef.current;
@@ -410,6 +558,7 @@ export function useAgentSession(
 				finalModes = restored.modes;
 			}
 
+			setIsAuthRequired(false);
 			setSession((prev) => ({
 				...prev,
 				sessionId,
@@ -566,6 +715,7 @@ export function useAgentSession(
 	return {
 		session,
 		isReady,
+		isAuthRequired,
 		createSession,
 		restartSession,
 		closeSession,
@@ -573,6 +723,10 @@ export function useAgentSession(
 		cancelOperation,
 		getAvailableAgents,
 		updateSessionFromLoad,
+		authenticate,
+		requireAuth,
+		setAuthenticating,
+		clearPendingAuth,
 		setMode,
 		setConfigOption,
 		handleSessionUpdate,

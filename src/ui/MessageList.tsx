@@ -2,6 +2,7 @@ import * as React from "react";
 const { useRef, useState, useEffect, useCallback } = React;
 
 import type { ChatMessage } from "../types/chat";
+import type { AuthenticationMethod, SessionState } from "../types/session";
 import type { AcpClient } from "../acp/acp-client";
 import type AgentClientPlugin from "../plugin";
 import type { IChatViewHost } from "./view-host";
@@ -28,6 +29,16 @@ export interface MessageListProps {
 	isSessionReady: boolean;
 	/** Whether a session is being restored (load/resume/fork) */
 	isRestoringSession: boolean;
+	/** Current session lifecycle state */
+	sessionState: SessionState;
+	/** Whether the agent requires user authentication before creating/loading a session */
+	isAuthRequired?: boolean;
+	/** Whether the error/auth banner is currently visible above the input */
+	hasErrorBanner?: boolean;
+	/** Advertised ACP authentication methods */
+	authMethods?: AuthenticationMethod[];
+	/** Callback invoked when the user chooses an authentication method */
+	onAuthenticate?: (methodId: string) => Promise<void>;
 	/** Display name of the active agent */
 	agentLabel: string;
 	/** Plugin instance */
@@ -61,6 +72,11 @@ export function MessageList({
 	isSending,
 	isSessionReady,
 	isRestoringSession,
+	sessionState,
+	isAuthRequired = false,
+	hasErrorBanner = false,
+	authMethods,
+	onAuthenticate,
 	agentLabel,
 	plugin,
 	view,
@@ -226,14 +242,46 @@ export function MessageList({
 
 	// Empty state
 	if (messages.length === 0) {
+		const showEmptyAuthActions =
+			isAuthRequired &&
+			!hasErrorBanner &&
+			sessionState !== "authenticating" &&
+			Boolean(onAuthenticate) &&
+			(authMethods?.length ?? 0) > 0;
+
 		return (
 			<div ref={containerRef} className="agent-client-chat-view-messages">
 				<div className="agent-client-chat-empty-state">
-					{isRestoringSession
-						? "Restoring session..."
-						: !isSessionReady
-							? `Connecting to ${agentLabel}...`
-							: `Start a conversation with ${agentLabel}...`}
+					<div>
+						{isRestoringSession
+							? "Restoring session..."
+							: sessionState === "authenticating"
+								? `Authenticating with ${agentLabel}...`
+								: isAuthRequired
+									? `Sign in to ${agentLabel} to start a conversation.`
+									: !isSessionReady
+										? sessionState === "error"
+											? `Unable to connect to ${agentLabel}.`
+											: `Connecting to ${agentLabel}...`
+										: `Start a conversation with ${agentLabel}...`}
+					</div>
+					{showEmptyAuthActions && authMethods && onAuthenticate && (
+						<div className="agent-client-empty-state-actions">
+							{authMethods.map((method) => (
+								<button
+									key={method.id}
+									type="button"
+									className="agent-client-error-overlay-action-button mod-cta"
+									title={method.description || undefined}
+									onClick={() => {
+										void onAuthenticate(method.id);
+									}}
+								>
+									{method.name}
+								</button>
+							))}
+						</div>
+					)}
 				</div>
 			</div>
 		);

@@ -12,6 +12,7 @@ import type {
 } from "../types/session";
 import type { ChatMessage } from "../types/chat";
 import { extractErrorMessage } from "../utils/error-utils";
+import { isAuthenticationRequired } from "../services/session-state";
 import { truncateTitle } from "../utils/text";
 import { getLogger } from "../utils/logger";
 import { appendUniqueSessions, nextPageCursor } from "../utils/session-list";
@@ -103,6 +104,8 @@ export interface UseSessionHistoryOptions {
 	onIgnoreUpdates?: (ignore: boolean) => void;
 	/** Clear messages before restoring from local storage */
 	onClearMessages?: () => void;
+	/** Called when session/load, session/resume, or session/fork fails with -32000 and authMethods exist */
+	onAuthRequired?: (error: unknown, retry: () => Promise<void>) => void;
 }
 
 /**
@@ -165,16 +168,26 @@ export interface UseSessionHistoryReturn {
 	 * Only available if canRestore is true.
 	 * @param sessionId - Session to restore
 	 * @param cwd - Working directory for the session
+	 * @param onSuccess - Optional callback invoked once restoration completes (including after auth retry)
 	 */
-	restoreSession: (sessionId: string, cwd: string) => Promise<void>;
+	restoreSession: (
+		sessionId: string,
+		cwd: string,
+		onSuccess?: () => void,
+	) => Promise<void>;
 
 	/**
 	 * Fork a specific session to create a new branch.
 	 * Only available if canFork is true.
 	 * @param sessionId - Session to fork
 	 * @param cwd - Working directory for the session
+	 * @param onSuccess - Optional callback invoked once fork completes (including after auth retry)
 	 */
-	forkSession: (sessionId: string, cwd: string) => Promise<void>;
+	forkSession: (
+		sessionId: string,
+		cwd: string,
+		onSuccess?: () => void,
+	) => Promise<void>;
 
 	/**
 	 * Delete a session: on the agent side when canDelete, then the local
@@ -297,6 +310,7 @@ export function useSessionHistory(
 		onMessagesRestore,
 		onIgnoreUpdates,
 		onClearMessages,
+		onAuthRequired,
 	} = options;
 
 	// Derive capability flags from session.agentCapabilities
@@ -646,12 +660,31 @@ export function useSessionHistory(
 		[agentClient],
 	);
 
+	const restoreSessionRef = useRef<
+		(
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+		) => Promise<void>
+	>(async () => {});
+	const forkSessionRef = useRef<
+		(
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+		) => Promise<void>
+	>(async () => {});
+
 	/**
 	 * Restore a specific session by ID.
 	 * Uses load if available (with history replay), otherwise resume (without history replay).
 	 */
 	const restoreSession = useCallback(
-		async (sessionId: string, cwd: string) => {
+		async (
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+		): Promise<void> => {
 			changePendingSessionSwitches(1);
 			setError(null);
 
@@ -720,7 +753,18 @@ export function useSessionHistory(
 				} else {
 					throw new Error("Session restoration is not supported");
 				}
+
+				onSuccess?.();
 			} catch (err) {
+				if (
+					isAuthenticationRequired(err, session.authMethods) &&
+					onAuthRequired
+				) {
+					onAuthRequired(err, () =>
+						restoreSessionRef.current(sessionId, cwd, onSuccess),
+					);
+					return;
+				}
 				const errorMessage = extractErrorMessage(err);
 				setError(`Failed to restore session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
@@ -739,8 +783,11 @@ export function useSessionHistory(
 			onMessagesRestore,
 			onIgnoreUpdates,
 			onClearMessages,
+			onAuthRequired,
+			session.authMethods,
 		],
 	);
+	restoreSessionRef.current = restoreSession;
 
 	/**
 	 * Fork a specific session to create a new branch.
@@ -748,7 +795,11 @@ export function useSessionHistory(
 	 * Restores messages from the original session's local storage since agent doesn't return history.
 	 */
 	const forkSession = useCallback(
-		async (sessionId: string, cwd: string) => {
+		async (
+			sessionId: string,
+			cwd: string,
+			onSuccess?: () => void,
+		): Promise<void> => {
 			changePendingSessionSwitches(1);
 			setError(null);
 
@@ -809,7 +860,17 @@ export function useSessionHistory(
 
 				// Invalidate cache since a new session was created
 				invalidateCache();
+				onSuccess?.();
 			} catch (err) {
+				if (
+					isAuthenticationRequired(err, session.authMethods) &&
+					onAuthRequired
+				) {
+					onAuthRequired(err, () =>
+						forkSessionRef.current(sessionId, cwd, onSuccess),
+					);
+					return;
+				}
 				const errorMessage = extractErrorMessage(err);
 				setError(`Failed to fork session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
@@ -827,9 +888,12 @@ export function useSessionHistory(
 			onMessagesRestore,
 			invalidateCache,
 			session.agentId,
+			session.authMethods,
 			sessions,
+			onAuthRequired,
 		],
 	);
+	forkSessionRef.current = forkSession;
 
 	/**
 	 * Delete a session (local metadata + message file).
@@ -909,11 +973,7 @@ export function useSessionHistory(
 	 * Called when the first message is sent in a new session.
 	 */
 	const saveSessionLocally = useCallback(
-		async (
-			sessionId: string,
-			messageContent: string,
-			embedId?: string,
-		) => {
+		async (sessionId: string, messageContent: string, embedId?: string) => {
 			if (!session.agentId) return;
 
 			const title = truncateTitle(messageContent);

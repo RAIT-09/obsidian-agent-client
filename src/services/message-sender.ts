@@ -137,6 +137,12 @@ export interface SendPreparedPromptInput {
 
 	/** Available authentication methods */
 	authMethods: AuthenticationMethod[];
+
+	/**
+	 * Optional callback invoked around automatic single-method authentication
+	 * so callers can reflect the "authenticating" session state.
+	 */
+	onAuthenticatingChange?: (isAuthenticating: boolean) => void;
 }
 
 /**
@@ -157,6 +163,9 @@ export interface SendPromptResult {
 
 	/** Whether authentication is required */
 	requiresAuth?: boolean;
+
+	/** Whether an automatic `authenticate()` attempt failed */
+	authFailed?: boolean;
 
 	/** Whether the prompt was successfully sent after retry */
 	retriedSuccessfully?: boolean;
@@ -846,6 +855,7 @@ export async function sendPreparedPrompt(
 			input.displayContent,
 			input.authMethods,
 			agentClient,
+			input.onAuthenticatingChange,
 		);
 	}
 }
@@ -869,6 +879,7 @@ async function handleSendError(
 	displayContent: PromptContent[],
 	authMethods: AuthenticationMethod[],
 	agentClient: AcpClient,
+	onAuthenticatingChange?: (isAuthenticating: boolean) => void,
 ): Promise<SendPromptResult> {
 	// Check for "empty response text" error - ignore silently
 	if (isEmptyResponseError(error)) {
@@ -887,20 +898,17 @@ async function handleSendError(
 		if (authMethods && authMethods.length > 0) {
 			// Try automatic authentication retry if only one method available
 			if (authMethods.length === 1) {
-				const retryResult = await retryWithAuthentication(
+				return await retryWithAuthentication(
 					sessionId,
 					agentContent,
 					displayContent,
 					authMethods[0].id,
 					agentClient,
+					onAuthenticatingChange,
 				);
-
-				if (retryResult) {
-					return retryResult;
-				}
 			}
 
-			// Multiple auth methods or retry failed - let user choose
+			// Multiple auth methods - let user choose
 			return {
 				success: false,
 				displayContent,
@@ -933,14 +941,27 @@ async function retryWithAuthentication(
 	displayContent: PromptContent[],
 	authMethodId: string,
 	agentClient: AcpClient,
-): Promise<SendPromptResult | null> {
+	onAuthenticatingChange?: (isAuthenticating: boolean) => void,
+): Promise<SendPromptResult> {
+	onAuthenticatingChange?.(true);
 	try {
-		const authSuccess = await agentClient.authenticate(authMethodId);
+		await agentClient.authenticate(authMethodId);
+	} catch (authError) {
+		// Preserve the authenticate() error details (e.g., env-var conflict
+		// or user cancellation) and keep requiresAuth so the user can retry.
+		return {
+			success: false,
+			displayContent,
+			agentContent,
+			requiresAuth: true,
+			authFailed: true,
+			error: toAcpError(authError, sessionId),
+		};
+	} finally {
+		onAuthenticatingChange?.(false);
+	}
 
-		if (!authSuccess) {
-			return null;
-		}
-
+	try {
 		await agentClient.sendPrompt(sessionId, agentContent);
 
 		return {
@@ -950,11 +971,15 @@ async function retryWithAuthentication(
 			retriedSuccessfully: true,
 		};
 	} catch (retryError) {
-		// Convert retry error to AcpError
+		const retryCode = extractErrorCode(retryError);
 		return {
 			success: false,
 			displayContent,
 			agentContent,
+			requiresAuth:
+				retryCode === AcpErrorCode.AUTHENTICATION_REQUIRED
+					? true
+					: undefined,
 			error: toAcpError(retryError, sessionId),
 		};
 	}
