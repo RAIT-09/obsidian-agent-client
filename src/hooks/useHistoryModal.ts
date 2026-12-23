@@ -70,6 +70,9 @@ export function useHistoryModal(
 
 	const handleRestoreSession = useCallback(
 		async (sessionId: string, cwd: string) => {
+			if (sessionHistory.hasPendingSessionSwitch()) {
+				return;
+			}
 			const onSuccess = () => {
 				onAgentCwdChange?.(
 					Platform.isWin ? convertWslPathToWindows(cwd) : cwd,
@@ -97,6 +100,7 @@ export function useHistoryModal(
 		[
 			logger,
 			agent.clearMessages,
+			sessionHistory.hasPendingSessionSwitch,
 			sessionHistory.restoreSession,
 			onAgentCwdChange,
 		],
@@ -104,6 +108,9 @@ export function useHistoryModal(
 
 	const handleForkSession = useCallback(
 		async (sessionId: string, cwd: string) => {
+			if (sessionHistory.hasPendingSessionSwitch()) {
+				return;
+			}
 			const onSuccess = () => {
 				onAgentCwdChange?.(
 					Platform.isWin ? convertWslPathToWindows(cwd) : cwd,
@@ -121,7 +128,12 @@ export function useHistoryModal(
 				logger.error("Session fork error:", error);
 			}
 		},
-		[logger, sessionHistory.forkSession, onAgentCwdChange],
+		[
+			logger,
+			sessionHistory.hasPendingSessionSwitch,
+			sessionHistory.forkSession,
+			onAgentCwdChange,
+		],
 	);
 
 	const handleDeleteSession = useCallback(

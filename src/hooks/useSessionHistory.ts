@@ -717,6 +717,11 @@ export function useSessionHistory(
 			onSuccess?: () => void,
 			previousMessages?: ChatMessage[],
 		): Promise<void> => {
+			// Single-flight guard: a chat view has one ACP connection and one
+			// active session filter, so ignore overlapping restore/fork requests.
+			if (pendingSessionSwitchesRef.current > 0) {
+				return;
+			}
 			changePendingSessionSwitches(1);
 			setError(null);
 
@@ -827,10 +832,7 @@ export function useSessionHistory(
 					onAuthRequired
 				) {
 					onAuthRequired(err, () => {
-						if (
-							loadGeneration !== undefined &&
-							loadGeneration !== getSessionGeneration?.()
-						) {
+						if (!isCurrentAttempt()) {
 							return Promise.resolve();
 						}
 						return restoreSessionRef.current(
@@ -893,6 +895,10 @@ export function useSessionHistory(
 			cwd: string,
 			onSuccess?: () => void,
 		): Promise<void> => {
+			// Single-flight guard: ignore overlapping restore/fork requests.
+			if (pendingSessionSwitchesRef.current > 0) {
+				return;
+			}
 			changePendingSessionSwitches(1);
 			setError(null);
 
@@ -985,10 +991,7 @@ export function useSessionHistory(
 					onAuthRequired(
 						err,
 						() => {
-							if (
-								loadGeneration !== undefined &&
-								loadGeneration !== getSessionGeneration?.()
-							) {
+							if (!isCurrentAttempt()) {
 								return Promise.resolve();
 							}
 							return forkSessionRef.current(

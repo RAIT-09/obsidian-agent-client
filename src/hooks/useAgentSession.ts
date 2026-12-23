@@ -589,6 +589,7 @@ export function useAgentSession(
 		) => {
 			// Record synchronously before any await so immediate load failures
 			// (before React commits) and concurrent reloads are distinguished.
+			const loadGen = createGenerationRef.current;
 			activeLoadSessionIdRef.current = sessionId;
 
 			// Pre-compute restored config BEFORE marking ready to avoid a UI
@@ -634,8 +635,14 @@ export function useAgentSession(
 				finalModes = restored.modes;
 			}
 
+			if (loadGen !== createGenerationRef.current) {
+				return;
+			}
+
 			autoAuthOwnerRef.current = null;
+			pendingAuthRetryRef.current = null;
 			setIsAuthRequired(false);
+			setErrorInfo(null);
 			setSession((prev) => ({
 				...prev,
 				sessionId,
@@ -654,7 +661,7 @@ export function useAgentSession(
 				lastActivityAt: new Date(),
 			}));
 		},
-		[agentClient, settingsAccess],
+		[agentClient, settingsAccess, setErrorInfo],
 	);
 
 	const getSessionGeneration = useCallback(

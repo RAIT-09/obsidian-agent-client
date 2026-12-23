@@ -592,6 +592,7 @@ export class AcpClient {
 	async newSession(workingDirectory: string): Promise<SessionResult> {
 		const connection = this.requireConnection();
 		const agentId = this.currentAgentId;
+		const switchSeq = ++this.sessionSwitchSeq;
 
 		try {
 			this.logger.log("[AcpClient] Creating new session...");
@@ -619,8 +620,9 @@ export class AcpClient {
 				response.sessionId,
 				response,
 			);
-			++this.sessionSwitchSeq;
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
 			this.logger.error("[AcpClient] New Session Error:", error);
@@ -1230,6 +1232,7 @@ export class AcpClient {
 	): Promise<SessionResult> {
 		const connection = this.requireConnection();
 		const agentId = this.currentAgentId;
+		const switchSeq = ++this.sessionSwitchSeq;
 		const instructions = this.systemPromptInstructions(
 			promptInjection ?? this.recordedPromptInjection(sessionId),
 		);
@@ -1261,8 +1264,9 @@ export class AcpClient {
 				response.sessionId,
 				response,
 			);
-			++this.sessionSwitchSeq;
-			this.currentSessionId = result.sessionId;
+			if (this.sessionSwitchSeq === switchSeq) {
+				this.currentSessionId = result.sessionId;
+			}
 			return result;
 		} catch (error) {
 			this.logger.error("[AcpClient] Fork Session Error:", error);

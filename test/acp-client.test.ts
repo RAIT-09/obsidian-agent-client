@@ -296,4 +296,30 @@ describe("AcpClient authenticate and auth errors", () => {
 				.currentSessionId,
 		).toBe("session-b");
 	});
+
+	it("does not overwrite currentSessionId when an earlier forkSession resolves after a newer loadSession", async () => {
+		let resolveFork!: (res: { sessionId: string }) => void;
+		const client = clientWithRequestHandler((method) => {
+			if (method === "session/new") {
+				return Promise.resolve({ sessionId: "session-a" });
+			}
+			if (method === "session/fork") {
+				return new Promise((resolve) => {
+					resolveFork = resolve;
+				});
+			}
+			return Promise.resolve({});
+		});
+
+		await client.newSession("/vault");
+		const staleFork = client.forkSession("session-a", "/vault");
+		await client.loadSession("session-b", "/vault");
+
+		resolveFork({ sessionId: "fork-f" });
+		await staleFork;
+		expect(
+			(client as unknown as { currentSessionId: string | null })
+				.currentSessionId,
+		).toBe("session-b");
+	});
 });

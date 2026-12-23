@@ -290,12 +290,13 @@ export function useAgentMessages(
 
 	const setMessagesFromLocal = useCallback(
 		(localMessages: ChatMessage[]): void => {
+			batcher.discard();
 			setMessages(localMessages);
 			rebuildToolCallIndex(localMessages, toolCallIndexRef.current);
 			setIsSending(false);
 			setErrorInfo(null);
 		},
-		[setErrorInfo],
+		[batcher, setErrorInfo],
 	);
 
 	const clearError = useCallback((): void => {
