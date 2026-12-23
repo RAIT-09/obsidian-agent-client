@@ -12,7 +12,11 @@ import type {
 } from "../types/session";
 import type { ChatMessage } from "../types/chat";
 import { extractErrorMessage } from "../utils/error-utils";
-import { isAuthenticationRequired } from "../services/session-state";
+import {
+	isAuthenticationRequired,
+	type RequireAuthOptions,
+	type SessionLoadRollbackState,
+} from "../services/session-state";
 import { truncateTitle } from "../utils/text";
 import { getLogger } from "../utils/logger";
 import { appendUniqueSessions, nextPageCursor } from "../utils/session-list";
@@ -98,6 +102,11 @@ export interface UseSessionHistoryOptions {
 	agentCwd: string;
 	/** Callback invoked when a session is loaded/resumed/forked */
 	onSessionLoad: SessionLoadCallback;
+	/** Roll back the optimistic UI session selection when load/resume fails */
+	onSessionRollback?: (
+		attemptedSessionId: string,
+		previous: SessionLoadRollbackState,
+	) => void;
 	/** Callback invoked when messages should be restored from local storage */
 	onMessagesRestore?: MessagesRestoreCallback;
 	/** Control whether useMessages ignores incoming updates (for history replay suppression) */
@@ -105,7 +114,11 @@ export interface UseSessionHistoryOptions {
 	/** Clear messages before restoring from local storage */
 	onClearMessages?: () => void;
 	/** Called when session/load, session/resume, or session/fork fails with -32000 and authMethods exist */
-	onAuthRequired?: (error: unknown, retry: () => Promise<void>) => void;
+	onAuthRequired?: (
+		error: unknown,
+		retry: () => Promise<void>,
+		options?: RequireAuthOptions,
+	) => void;
 }
 
 /**
@@ -307,11 +320,15 @@ export function useSessionHistory(
 		settingsAccess,
 		agentCwd,
 		onSessionLoad,
+		onSessionRollback,
 		onMessagesRestore,
 		onIgnoreUpdates,
 		onClearMessages,
 		onAuthRequired,
 	} = options;
+
+	const sessionRef = useRef(session);
+	sessionRef.current = session;
 
 	// Derive capability flags from session.agentCapabilities
 	const capabilities: SessionCapabilityFlags = useMemo(
@@ -688,6 +705,14 @@ export function useSessionHistory(
 			changePendingSessionSwitches(1);
 			setError(null);
 
+			const previousSession: SessionLoadRollbackState = {
+				sessionId: sessionRef.current.sessionId,
+				state: sessionRef.current.state,
+				modes: sessionRef.current.modes,
+				configOptions: sessionRef.current.configOptions,
+				usage: sessionRef.current.usage,
+			};
+
 			try {
 				// IMPORTANT: Update session.sessionId BEFORE calling restore
 				// so that session/update notifications are not ignored
@@ -765,6 +790,7 @@ export function useSessionHistory(
 					);
 					return;
 				}
+				onSessionRollback?.(sessionId, previousSession);
 				const errorMessage = extractErrorMessage(err);
 				setError(`Failed to restore session: ${errorMessage}`);
 				throw err; // Re-throw to allow caller to handle
@@ -778,6 +804,7 @@ export function useSessionHistory(
 			capabilities.canLoad,
 			capabilities.canResume,
 			onSessionLoad,
+			onSessionRollback,
 			settingsAccess,
 			savedPromptInjection,
 			onMessagesRestore,
@@ -866,8 +893,13 @@ export function useSessionHistory(
 					isAuthenticationRequired(err, session.authMethods) &&
 					onAuthRequired
 				) {
-					onAuthRequired(err, () =>
-						forkSessionRef.current(sessionId, cwd, onSuccess),
+					onAuthRequired(
+						err,
+						() => forkSessionRef.current(sessionId, cwd, onSuccess),
+						{
+							preserveSession:
+								sessionRef.current.sessionId !== null,
+						},
 					);
 					return;
 				}

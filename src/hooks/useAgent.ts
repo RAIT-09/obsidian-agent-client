@@ -15,12 +15,19 @@ import type { ISettingsAccess } from "../services/settings-service";
 import type { ErrorInfo } from "../types/errors";
 import type { IMentionService } from "../utils/mention-parser";
 import type { IWikilinkResolver } from "../utils/wikilink-resolver";
-import { useAgentSession, type RequireAuthOptions } from "./useAgentSession";
+import {
+	useAgentSession,
+	type RequireAuthOptions,
+	type SessionLoadRollbackState,
+} from "./useAgentSession";
 import { useAgentMessages, type SendMessageOptions } from "./useAgentMessages";
 
 // Re-export types that ChatPanel uses
 export type { SendMessageOptions } from "./useAgentMessages";
-export type { RequireAuthOptions } from "./useAgentSession";
+export type {
+	RequireAuthOptions,
+	SessionLoadRollbackState,
+} from "./useAgentSession";
 export type { AgentDisplayInfo } from "../services/session-helpers";
 
 // ============================================================================
@@ -70,6 +77,10 @@ export interface UseAgentReturn {
 		modes?: SessionModeState,
 		configOptions?: SessionConfigOption[],
 	) => Promise<void>;
+	rollbackSessionFromLoad: (
+		attemptedSessionId: string,
+		previous: SessionLoadRollbackState,
+	) => void;
 
 	// Authentication
 	authenticate: (methodId: string) => Promise<void>;
@@ -208,6 +219,7 @@ export function useAgent(
 			cancelOperation,
 			getAvailableAgents: agentSession.getAvailableAgents,
 			updateSessionFromLoad: agentSession.updateSessionFromLoad,
+			rollbackSessionFromLoad: agentSession.rollbackSessionFromLoad,
 
 			// Authentication
 			authenticate: agentSession.authenticate,
@@ -247,6 +259,7 @@ export function useAgent(
 			cancelOperation,
 			agentSession.getAvailableAgents,
 			agentSession.updateSessionFromLoad,
+			agentSession.rollbackSessionFromLoad,
 			agentSession.authenticate,
 			agentSession.requireAuth,
 			agentSession.setMode,

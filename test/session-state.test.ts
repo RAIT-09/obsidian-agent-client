@@ -6,6 +6,7 @@ import {
 	buildAuthRequiredErrorInfo,
 	completeSessionCreation,
 	isAuthenticationRequired,
+	rollbackSessionLoadState,
 	runAuthenticateFlow,
 } from "../src/services/session-state";
 import { createInitialSession } from "../src/services/session-helpers";
@@ -96,6 +97,49 @@ describe("session creation state transitions and authMethods preservation", () =
 		expect(switched.agentCapabilities).toBeUndefined();
 		expect(switched.promptCapabilities).toBeUndefined();
 		expect(switched.agentInfo).toBeUndefined();
+	});
+
+	it("rolls back optimistic UI session selection when session/load fails", () => {
+		const priorUsage = { sessionId: "session-a", used: 100, size: 1000 };
+		const priorModes = {
+			availableModes: [{ id: "ask", name: "Ask" }],
+			currentModeId: "ask",
+		};
+		const priorSession: ChatSession = {
+			...createInitialSession("copilot", "Copilot", "/vault"),
+			sessionId: "session-a",
+			state: "ready",
+			modes: priorModes,
+			usage: priorUsage,
+		};
+		// Optimistic onSessionLoad("session-b") ran before agentClient.loadSession
+		const optimistic: ChatSession = {
+			...priorSession,
+			sessionId: "session-b",
+			usage: undefined,
+		};
+
+		const rolledBack = rollbackSessionLoadState(optimistic, "session-b", {
+			sessionId: priorSession.sessionId,
+			state: priorSession.state,
+			modes: priorSession.modes,
+			configOptions: priorSession.configOptions,
+			usage: priorSession.usage,
+		});
+
+		expect(rolledBack.sessionId).toBe("session-a");
+		expect(rolledBack.state).toBe("ready");
+		expect(rolledBack.modes).toEqual(priorModes);
+		expect(rolledBack.usage).toEqual(priorUsage);
+
+		// Does not overwrite if a newer session already replaced session-b
+		const newer: ChatSession = { ...optimistic, sessionId: "session-c" };
+		expect(
+			rollbackSessionLoadState(newer, "session-b", {
+				sessionId: "session-a",
+				state: "ready",
+			}),
+		).toBe(newer);
 	});
 });
 

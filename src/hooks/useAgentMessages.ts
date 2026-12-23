@@ -340,6 +340,11 @@ export function useAgentMessages(
 				vaultAccess, // IMentionService (same object)
 			);
 
+			// Abort if clearMessages() or a newer sendMessage() ran while
+			// preparePrompt() was reading notes; otherwise this stale send
+			// would append its message and leave isSending stuck at true.
+			if (generationRef.current !== generation) return;
+
 			const userMessageContent: MessageContent[] = [];
 
 			if (prepared.autoMentionContext) {

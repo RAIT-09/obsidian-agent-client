@@ -104,9 +104,47 @@ export function completeSessionCreation(
 	};
 }
 
+export interface SessionLoadRollbackState {
+	sessionId: string | null;
+	state: SessionState;
+	modes?: SessionModeState;
+	configOptions?: SessionConfigOption[];
+	usage?: ChatSession["usage"];
+}
+
+/**
+ * Restore the prior UI session identity when `session/load` or `session/resume`
+ * fails after optimistically selecting `attemptedSessionId` for replay.
+ * Only rolls back if no newer session has replaced `attemptedSessionId`.
+ */
+export function rollbackSessionLoadState(
+	prev: ChatSession,
+	attemptedSessionId: string,
+	previous: SessionLoadRollbackState,
+): ChatSession {
+	if (prev.sessionId !== attemptedSessionId) {
+		return prev;
+	}
+	return {
+		...prev,
+		sessionId: previous.sessionId,
+		state: previous.state,
+		modes: previous.modes,
+		configOptions: previous.configOptions,
+		usage: previous.usage,
+	};
+}
+
 // ============================================================================
 // Authentication Helpers
 // ============================================================================
+
+export interface RequireAuthOptions {
+	/** Preserve current sessionId and "ready" state (e.g. prompt-time or fork -32000). */
+	preserveSession?: boolean;
+	/** Show "Authentication failed" title (e.g. automatic authenticate() failed). */
+	authFailed?: boolean;
+}
 
 /**
  * Whether an error is ACP -32000 (AUTHENTICATION_REQUIRED) and the agent has

@@ -240,15 +240,34 @@ export function MessageList({
 	// Render
 	// ============================================================
 
+	const showFallbackAuthActions =
+		isAuthRequired &&
+		!hasErrorBanner &&
+		sessionState !== "authenticating" &&
+		Boolean(onAuthenticate) &&
+		(authMethods?.length ?? 0) > 0;
+
+	const renderAuthActionButtons = () =>
+		showFallbackAuthActions && authMethods && onAuthenticate ? (
+			<div className="agent-client-empty-state-actions">
+				{authMethods.map((method) => (
+					<button
+						key={method.id}
+						type="button"
+						className="agent-client-error-overlay-action-button mod-cta"
+						title={method.description || undefined}
+						onClick={() => {
+							void onAuthenticate(method.id);
+						}}
+					>
+						{method.name}
+					</button>
+				))}
+			</div>
+		) : null;
+
 	// Empty state
 	if (messages.length === 0) {
-		const showEmptyAuthActions =
-			isAuthRequired &&
-			!hasErrorBanner &&
-			sessionState !== "authenticating" &&
-			Boolean(onAuthenticate) &&
-			(authMethods?.length ?? 0) > 0;
-
 		return (
 			<div ref={containerRef} className="agent-client-chat-view-messages">
 				<div className="agent-client-chat-empty-state">
@@ -265,23 +284,7 @@ export function MessageList({
 											: `Connecting to ${agentLabel}...`
 										: `Start a conversation with ${agentLabel}...`}
 					</div>
-					{showEmptyAuthActions && authMethods && onAuthenticate && (
-						<div className="agent-client-empty-state-actions">
-							{authMethods.map((method) => (
-								<button
-									key={method.id}
-									type="button"
-									className="agent-client-error-overlay-action-button mod-cta"
-									title={method.description || undefined}
-									onClick={() => {
-										void onAuthenticate(method.id);
-									}}
-								>
-									{method.name}
-								</button>
-							))}
-						</div>
-					)}
+					{renderAuthActionButtons()}
 				</div>
 			</div>
 		);
@@ -349,6 +352,19 @@ export function MessageList({
 					</span>
 				)}
 			</div>
+
+			{/* Fallback sign-in controls when banner is dismissed mid-conversation */}
+			{(showFallbackAuthActions ||
+				(sessionState === "authenticating" && !hasErrorBanner)) && (
+				<div className="agent-client-auth-fallback">
+					<div className="agent-client-auth-fallback-message">
+						{sessionState === "authenticating"
+							? `Authenticating with ${agentLabel}...`
+							: `Sign in to ${agentLabel} to continue.`}
+					</div>
+					{renderAuthActionButtons()}
+				</div>
+			)}
 
 			{/* Scroll to bottom button */}
 			{!isAtBottom && (

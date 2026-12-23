@@ -29,6 +29,8 @@ import {
 	createInitialSession,
 } from "../services/session-helpers";
 import {
+	type RequireAuthOptions,
+	type SessionLoadRollbackState,
 	applyInitializeResult,
 	applyLegacyValue,
 	beginSessionCreation,
@@ -36,22 +38,21 @@ import {
 	buildAuthRequiredErrorInfo,
 	completeSessionCreation,
 	isAuthenticationRequired,
+	rollbackSessionLoadState,
 	tryRestoreConfigOption,
 	restoreSavedConfigOptions,
 	restoreLegacyConfig,
 	runAuthenticateFlow,
 } from "../services/session-state";
 
+export type {
+	RequireAuthOptions,
+	SessionLoadRollbackState,
+} from "../services/session-state";
+
 // ============================================================================
 // Types
 // ============================================================================
-
-export interface RequireAuthOptions {
-	/** Preserve current sessionId and "ready" state (e.g. prompt-time -32000). */
-	preserveSession?: boolean;
-	/** Show "Authentication failed" title (e.g. automatic authenticate() failed). */
-	authFailed?: boolean;
-}
 
 export interface UseAgentSessionReturn {
 	session: ChatSession;
@@ -76,6 +77,10 @@ export interface UseAgentSessionReturn {
 		modes?: SessionModeState,
 		configOptions?: SessionConfigOption[],
 	) => Promise<void>;
+	rollbackSessionFromLoad: (
+		attemptedSessionId: string,
+		previous: SessionLoadRollbackState,
+	) => void;
 
 	// Authentication
 	authenticate: (methodId: string) => Promise<void>;
@@ -580,6 +585,15 @@ export function useAgentSession(
 		[agentClient, settingsAccess],
 	);
 
+	const rollbackSessionFromLoad = useCallback(
+		(attemptedSessionId: string, previous: SessionLoadRollbackState) => {
+			setSession((prev) =>
+				rollbackSessionLoadState(prev, attemptedSessionId, previous),
+			);
+		},
+		[],
+	);
+
 	// ============================================================
 	// Config (including legacy)
 	// ============================================================
@@ -723,6 +737,7 @@ export function useAgentSession(
 		cancelOperation,
 		getAvailableAgents,
 		updateSessionFromLoad,
+		rollbackSessionFromLoad,
 		authenticate,
 		requireAuth,
 		setAuthenticating,
