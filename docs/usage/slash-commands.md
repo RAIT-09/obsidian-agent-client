@@ -42,3 +42,5 @@ Some commands accept arguments:
 ```
 
 Type the command followed by a space and your arguments.
+
+You can also write the text first: type `/` in front of it and select a command, and the text becomes the command's arguments.

@@ -5,6 +5,11 @@ import {
 	replaceMention,
 	type MentionContext,
 } from "../utils/mention-parser";
+import {
+	completeSlashCommand,
+	matchesSlashCommand,
+	slashCommandQuery,
+} from "../utils/slash-command";
 import type { SlashCommand } from "../types/session";
 import type AgentClientPlugin from "../plugin";
 
@@ -53,8 +58,16 @@ export interface CommandsState {
 
 	/** Update slash command suggestions based on current input */
 	updateSuggestions: (input: string, cursorPosition: number) => void;
-	/** Select a slash command from the dropdown. Returns updated input text */
-	selectSuggestion: (input: string, command: SlashCommand) => string;
+	/**
+	 * Select a slash command from the dropdown. Returns the updated input
+	 * text and the cursor's place right after the command, or null when the
+	 * command no longer fits what is written
+	 */
+	selectSuggestion: (
+		input: string,
+		cursorPosition: number,
+		command: SlashCommand,
+	) => { newText: string; newCursorPos: number } | null;
 	/** Navigate the dropdown selection */
 	navigate: (direction: "up" | "down") => void;
 	/** Close the dropdown */
@@ -234,45 +247,28 @@ export function useSuggestions(
 
 	const commandUpdateSuggestions = useCallback(
 		(input: string, cursorPosition: number) => {
-			// Slash commands only trigger at the very beginning of input
-			if (!input.startsWith("/")) {
-				setCommandSuggestions([]);
-				setCommandSelectedIndex(0);
-				return;
-			}
+			// Slash commands only trigger at the very beginning of input, and
+			// only until a space: then the user is typing arguments
+			const query = slashCommandQuery(input, cursorPosition);
 
-			// Extract query after '/'
-			const textUpToCursor = input.slice(0, cursorPosition);
-			const afterSlash = textUpToCursor.slice(1);
-
-			// If there's a space, the command is complete and user is typing arguments
-			if (afterSlash.includes(" ")) {
-				setCommandSuggestions([]);
-				setCommandSelectedIndex(0);
-				return;
-			}
-
-			const query = afterSlash.toLowerCase();
-
-			// Filter available commands
-			const filtered = availableCommands.filter((cmd) =>
-				cmd.name.toLowerCase().includes(query),
+			setCommandSuggestions(
+				query === null
+					? []
+					: availableCommands.filter((cmd) =>
+							matchesSlashCommand(cmd.name, query),
+						),
 			);
-
-			setCommandSuggestions(filtered);
 			setCommandSelectedIndex(0);
 		},
 		[availableCommands],
 	);
 
 	const commandSelectSuggestion = useCallback(
-		(_input: string, command: SlashCommand): string => {
-			const commandText = `/${command.name} `;
-
+		(input: string, cursorPosition: number, command: SlashCommand) => {
 			setCommandSuggestions([]);
 			setCommandSelectedIndex(0);
 
-			return commandText;
+			return completeSlashCommand(input, cursorPosition, command.name);
 		},
 		[],
 	);
