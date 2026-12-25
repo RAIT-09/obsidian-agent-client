@@ -801,34 +801,28 @@ export function InputArea({
 	 */
 	const handleSelectSlashCommand = useCallback(
 		(command: SlashCommand) => {
-			const newText = slashCommands.selectSuggestion(inputValue, command);
-			onInputChange(newText);
+			const completed = slashCommands.selectSuggestion(
+				inputValue,
+				textareaRef.current?.selectionEnd ?? inputValue.length,
+				command,
+			);
+			if (!completed) return;
+			const { newText, newCursorPos } = completed;
+			// Place cursor right after command name (before hint text)
+			setTextAndFocus(newText, newCursorPos);
 
-			// Setup hint overlay if command has hint
-			if (command.hint) {
-				const cmdText = `/${command.name} `;
-				setCommandText(cmdText);
+			// Setup hint overlay if command has hint, unless text that was
+			// already there follows the command as its arguments
+			if (command.hint && newText.length === newCursorPos) {
+				setCommandText(newText);
 				setHintText(command.hint);
 			} else {
 				// No hint - clear hint state
 				setHintText(null);
 				setCommandText("");
 			}
-
-			// Place cursor right after command name (before hint text)
-			window.setTimeout(() => {
-				const textarea = textareaRef.current;
-				if (textarea) {
-					const cursorPos = command.hint
-						? `/${command.name} `.length
-						: newText.length;
-					textarea.selectionStart = cursorPos;
-					textarea.selectionEnd = cursorPos;
-					textarea.focus();
-				}
-			}, 0);
 		},
-		[slashCommands, inputValue, onInputChange],
+		[slashCommands, inputValue, setTextAndFocus],
 	);
 
 	/**
