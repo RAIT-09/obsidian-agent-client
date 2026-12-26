@@ -127,6 +127,8 @@ export interface AgentClientPluginSettings {
 		wikiLinks: boolean;
 		/** Instruct agents to leave a blank line before Markdown tables */
 		tables: boolean;
+		/** Instruct agents to put spaces around references such as #123, which Obsidian otherwise reads as tags */
+		hashReferences: boolean;
 	};
 	debugMode: boolean;
 	nodePath: string;
@@ -199,6 +201,7 @@ const DEFAULT_SETTINGS: AgentClientPluginSettings = {
 		latex: true,
 		wikiLinks: true,
 		tables: true,
+		hashReferences: true,
 	},
 	debugMode: false,
 	nodePath: "",
@@ -1544,6 +1547,10 @@ export default class AgentClientPlugin extends Plugin {
 					latex: bool(rp.latex, D.promptInjection.latex),
 					wikiLinks: bool(rp.wikiLinks, D.promptInjection.wikiLinks),
 					tables: bool(rp.tables, D.promptInjection.tables),
+					hashReferences: bool(
+						rp.hashReferences,
+						D.promptInjection.hashReferences,
+					),
 				};
 			})(),
 			debugMode: bool(raw.debugMode, D.debugMode),

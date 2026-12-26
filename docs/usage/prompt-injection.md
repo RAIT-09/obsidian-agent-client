@@ -9,6 +9,7 @@ AI agents are trained on standard Markdown, but Obsidian uses extended syntax fo
 - Notes referenced as `[Note](note.md)` instead of `[[Note Name]]` wikilinks, which are how Obsidian links notes by name and builds the backlink graph
 - Math formulas wrapped in `\(...\)` or `\[...\]` instead of `$...$` or `$$...$$`, which Obsidian does not render as math
 - Markdown tables placed without a leading blank line, causing them to render as plain text
+- References such as `#123` written with other text attached, which Obsidian turns into a tag together with that text. This happens most in languages written without spaces, such as Japanese and Chinese
 
 Prompt injection adds short, focused instructions so the agent produces output that looks right in Obsidian from the start.
 
@@ -37,6 +38,7 @@ Configure in **Settings → Agent Client → Prompt injection**:
 | **Wikilink formatting** | On | Instruct agents to use `[[Note Name]]` syntax when referencing notes |
 | **Markdown table spacing** | On | Instruct agents to leave a blank line before Markdown tables |
 | **LaTeX math formatting** | On | Instruct agents to use `$...$` and `$$...$$` delimiters for math |
+| **Spaces around # references** | On | Instruct agents to put spaces around references such as `#123`, so they don't become tags |
 
 When the master toggle is off, no instructions are injected regardless of the sub-toggle states. When the master toggle is on, only the enabled sub-toggles are injected.
 
@@ -51,6 +53,7 @@ For reference, the exact strings injected when each toggle is on:
 - **Wikilink**: *"When referencing notes in this vault, use [[Note Name]] wikilink syntax so they become clickable links."*
 - **Tables**: *"Always leave a blank line before Markdown tables; without it Obsidian renders them as plain text."*
 - **LaTeX math**: *"This client uses Obsidian Flavored Markdown. For math, use $...$ for inline and $$...$$ for display (not \\(...\\) or \\[...\\])."*
+- **# references**: *"Obsidian turns # and all the text attached to it into a tag. Unless you mean a tag, put a space before and after references such as #123, also inside link text and in languages written without spaces."*
 
 ## When to Disable
 
