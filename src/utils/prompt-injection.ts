@@ -12,6 +12,7 @@ export interface PromptInjectionSettings {
 	latex: boolean;
 	wikiLinks: boolean;
 	tables: boolean;
+	hashReferences: boolean;
 }
 
 const WIKI_LINK_INSTRUCTION =
@@ -20,6 +21,8 @@ const TABLE_INSTRUCTION =
 	"Always leave a blank line before Markdown tables; without it Obsidian renders them as plain text.";
 const LATEX_MATH_INSTRUCTION =
 	"This client uses Obsidian Flavored Markdown. For math, use $...$ for inline and $$...$$ for display (not \\(...\\) or \\[...\\]).";
+const HASH_REFERENCE_INSTRUCTION =
+	"Obsidian turns # and all the text attached to it into a tag. Unless you mean a tag, put a space before and after references such as #123, also inside link text and in languages written without spaces.";
 
 /** The instructions the settings turn on; none when injection is off. */
 export function buildPromptInjectionInstructions(
@@ -30,6 +33,7 @@ export function buildPromptInjectionInstructions(
 		...(settings.wikiLinks ? [WIKI_LINK_INSTRUCTION] : []),
 		...(settings.tables ? [TABLE_INSTRUCTION] : []),
 		...(settings.latex ? [LATEX_MATH_INSTRUCTION] : []),
+		...(settings.hashReferences ? [HASH_REFERENCE_INSTRUCTION] : []),
 	];
 }
 

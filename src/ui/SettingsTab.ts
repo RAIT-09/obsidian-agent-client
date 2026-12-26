@@ -592,6 +592,23 @@ export class AgentClientSettingTab extends PluginSettingTab {
 							await this.plugin.saveSettings();
 						}),
 				);
+
+			new Setting(containerEl)
+				.setName("Spaces around # references")
+				.setDesc(
+					"Instruct agents to put spaces around references such as #123, so Obsidian doesn't turn them and the text attached to them into tags. Matters most in languages written without spaces, such as Japanese and Chinese.",
+				)
+				.addToggle((toggle) =>
+					toggle
+						.setValue(
+							this.plugin.settings.promptInjection.hashReferences,
+						)
+						.onChange(async (value) => {
+							this.plugin.settings.promptInjection.hashReferences =
+								value;
+							await this.plugin.saveSettings();
+						}),
+				);
 		}
 
 		// ─────────────────────────────────────────────────────────────────────

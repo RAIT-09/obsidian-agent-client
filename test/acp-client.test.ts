@@ -3,8 +3,14 @@ import { AcpClient } from "../src/acp/acp-client";
 import type AgentClientPlugin from "../src/plugin";
 import { buildPromptInjectionInstructions } from "../src/utils/prompt-injection";
 
-const allOn = { enabled: true, latex: true, wikiLinks: true, tables: true };
-const [WIKI, TABLES, LATEX] = buildPromptInjectionInstructions(allOn);
+const allOn = {
+	enabled: true,
+	latex: true,
+	wikiLinks: true,
+	tables: true,
+	hashReferences: true,
+};
+const [WIKI, TABLES, LATEX, HASH] = buildPromptInjectionInstructions(allOn);
 
 /**
  * An AcpClient connected to a stand-in for the agent, which records the
@@ -77,8 +83,14 @@ describe("AcpClient systemPrompt", () => {
 			promptInjection: { ...allOn, latex: false },
 		});
 		await client.newSession("/vault");
-		expect(systemPrompt("session/new")).toEqual(appended(WIKI, TABLES));
-		expect(client.getSessionPromptInjection("new")).toEqual([WIKI, TABLES]);
+		expect(systemPrompt("session/new")).toEqual(
+			appended(WIKI, TABLES, HASH),
+		);
+		expect(client.getSessionPromptInjection("new")).toEqual([
+			WIKI,
+			TABLES,
+			HASH,
+		]);
 	});
 
 	it("sends none to an agent that takes no system prompt, or with none turned on", async () => {
@@ -139,12 +151,13 @@ describe("AcpClient systemPrompt", () => {
 			WIKI,
 			TABLES,
 			LATEX,
+			HASH,
 		]);
 		// and for restoring it, not saved yet, once the agent is back
 		connect();
 		await client.resumeSession("new", "/vault");
 		expect(systemPrompt("session/resume")).toEqual(
-			appended(WIKI, TABLES, LATEX),
+			appended(WIKI, TABLES, LATEX, HASH),
 		);
 	});
 
@@ -173,7 +186,7 @@ describe("AcpClient systemPrompt", () => {
 		connect();
 		await client.resumeSession("new", "/vault");
 		expect(systemPrompt("session/resume")).toEqual(
-			appended(WIKI, TABLES, LATEX),
+			appended(WIKI, TABLES, LATEX, HASH),
 		);
 	});
 
@@ -185,12 +198,13 @@ describe("AcpClient systemPrompt", () => {
 		settings.promptInjection = { ...allOn, enabled: false };
 		await client.forkSession("new", "/vault");
 		expect(systemPrompt("session/fork")).toEqual(
-			appended(WIKI, TABLES, LATEX),
+			appended(WIKI, TABLES, LATEX, HASH),
 		);
 		expect(client.getSessionPromptInjection("forked")).toEqual([
 			WIKI,
 			TABLES,
 			LATEX,
+			HASH,
 		]);
 	});
 });
